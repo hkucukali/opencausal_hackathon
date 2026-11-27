@@ -1,0 +1,23 @@
+
+
+
+Initialize this repo with a main run_pipeline.py which should start an LLM that will take in a graph_id.
+This graph_id is from the open source causal graphs that can be accessed through API (see opencausal_helpers.py).
+
+What our project should do is:
+
+User provides graph_id in a config.py.
+
+With opencausal_helpers, make deterministic (so with stable python code) queries for all nodes in the graph, their id, label, description and incoming/outgoing edges.
+Opencausal_helpers should also be used to get the whole graph context object.
+
+Then, let the LLM create one query in order to find the best fitting concept from standard ontologies on which it can do a semantic similarity search with function "find_matches()".
+It should return K best matches (default K = 20).
+
+Then the LLM should rerank based on the context of the Node which will be its top 1 fitting concept name for that node in the graph (so using also the graph context)
+
+run_pipeline return for each node in the graph the best fitting concept codes (ranked, top 5).
+
+We humans will write the specific prompt for the LLM, you can initalize a template already, and we will provide the content of "find_matches" later.
+
+Work minimalistically!
