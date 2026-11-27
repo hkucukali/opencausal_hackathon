@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Causal graph</title>
+<!--
+  Standalone Open Causal graph page.
+  Everything on the page comes from one call to the JSON API:
+      GET https://opencausal.org/graph/<id>/json/   (CausalJSON 0.2)
+
+  Usage:  open this file with ?id=<graph id>, e.g.  opencausal_graph_page.html?id=hqxqj0gm
+          or type an id into the form, or open a downloaded CausalJSON file.
+  You can also call  renderGraphPage(causalJson)  from your own script.
+
+  Author: Hüseyin Küçükali
+  ORCID:  0000-0003-1669-3107
+-->
+<style>
+  :root {
+    --text: rgba(0, 0, 0, .87);
+    --muted: rgba(0, 0, 0, .6);
+    --link: #2f6fa7;
+    --border: rgba(34, 36, 38, .15);
+    --border-soft: rgba(34, 36, 38, .1);
+    --exposure: #009E73;
+    --outcome: #D55E00;
+    --covariate: #0072B2;
+    --unmeasured: #8c9096;
+    --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #fff;
+    color: var(--text);
+    font-family: Helvetica, "Helvetica Neue", Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.4285em;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  h1, h2, h3 { font-weight: 400; line-height: 1.28571429em; }
+  h1 { font-size: 2rem; margin: 0 0 .9rem; }
+  h2 { font-size: 1.45rem; margin: 0 0 1rem; }
+  h3 { font-size: 1.2rem; margin: 1.4rem 0 .8rem; }
+  p { margin: 0 0 1em; }
+  .text-muted { color: var(--muted); }
+  .small { font-size: .9em; }
+  [hidden] { display: none !important; }
+
+  /* Page layout: main column + sidebar, stacked on narrow screens */
+  .page { max-width: 1160px; margin: 0 auto; padding: 2.4rem 1rem 3rem; }
+  .record-grid { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 5fr); gap: 2.6rem; }
+  @media (max-width: 991px) { .record-grid { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; } }
+  section.block { margin-top: 2rem; }
+
+  /* Loader (only shown without ?id= or when loading fails) */
+  .loader { border: 1px solid #e3e3e3; background: #f5f5f5; border-radius: 4px; padding: 1rem 1.2rem; margin-bottom: 2rem; }
+  .loader form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .loader label { font-weight: bold; }
+  .loader input[type=text] { font: inherit; padding: .45em .7em; border: 1px solid var(--border); border-radius: 4px; min-width: 12em; }
+  .btn { font: inherit; padding: .45em 1em; border: 1px solid var(--border); border-radius: 4px; background: #fff; color: var(--text); cursor: pointer; }
+  .btn.primary { background: #2f6fa7; border-color: #2f6fa7; color: #fff; }
+  .loader-alt { margin-top: .7rem; display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+  .loader textarea { width: 100%; min-height: 8em; font: .85em var(--mono); margin-top: .5rem; padding: .5em; border: 1px solid var(--border); border-radius: 4px; }
+  .load-error { margin: .8rem 0 0; color: #9f3a38; }
+  .status { color: var(--muted); padding: 2rem 0; }
+
+  /* Publication line and labels */
+  .record-info { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; margin-bottom: 2.4rem; }
+  .record-labels { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .label { display: inline-flex; align-items: center; gap: .35em; padding: .3em .75em; border-radius: 3px; font-size: .8em; font-weight: bold; line-height: 1; color: #fff; background: #767676; }
+  .label.open { background: #3a833a; }
+  .label svg { width: 1em; height: 1em; }
+
+  /* Creators */
+  .creatibutors { list-style: none; margin: 0 0 1rem; padding: 0; }
+  .creatibutors li { display: inline-flex; align-items: center; margin: 0 .5rem .25rem 0; }
+  .creatibutors li + li::before { content: ";"; margin: 0 .4rem 0 -.4rem; color: #666; }
+  .creatibutor-name { color: #666; }
+  a.creatibutor-link:hover .creatibutor-name { text-decoration: underline; }
+  .orcid-icon { width: 16px; height: 16px; margin-left: 5px; vertical-align: middle; }
+  .affiliations { background: #f7f7f7; padding: 1rem 1.4rem; font-size: .85em; }
+  .affiliations ul { list-style: none; margin: 0; padding: 0; }
+
+  /* Figure */
+  .graph-figure svg { display: block; width: 100%; height: auto; }
+
+  /* Description */
+  .rich-text { overflow-wrap: break-word; }
+
+  /* Variables (nodes) */
+  .node-list-toolbar { margin-bottom: .75em; }
+  .node-expand-all { border: 0; padding: 0; background: none; font: inherit; color: var(--link); cursor: pointer; }
+  .node-expand-all:hover { text-decoration: underline; }
+  .node-list { border: 1px solid var(--border); border-radius: 4px; }
+  .node-list ul { list-style: none; margin: 0; padding: 0; }
+  .node-list-head, .node-summary {
+    display: grid; grid-template-columns: minmax(14em, 1.5fr) minmax(0, 2.5fr) 7.5em;
+    gap: 1em; align-items: start; padding: .7em .8em;
+  }
+  .node-list-head { background: #f9fafb; font-weight: bold; border-bottom: 1px solid var(--border); }
+  .node-row { border-left: 4px solid transparent; }
+  .node-row + .node-row { border-top: 1px solid var(--border-soft); }
+  .node-row.node-exposure { border-left-color: var(--exposure); }
+  .node-row.node-outcome { border-left-color: var(--outcome); }
+  .node-row.node-unmeasured { border-left: 4px dashed var(--unmeasured); }
+  summary.node-summary { cursor: pointer; list-style: none; }
+  summary.node-summary::-webkit-details-marker { display: none; }
+  summary.node-summary:hover, .node-row details[open] { background: #f7f9fb; }
+  .node-name { display: grid; gap: .15em; min-width: 0; }
+  .node-label { font-weight: bold; overflow-wrap: anywhere; }
+  .node-role { color: var(--muted); font-size: .8em; text-transform: uppercase; letter-spacing: .04em; }
+  .node-description { min-width: 0; overflow-wrap: anywhere; }
+  .node-description-cell { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4em 1em; min-width: 0; }
+  .node-terms { display: flex; flex-wrap: wrap; gap: .35em; }
+  .node-terms:empty { display: none; }
+  .term-chip {
+    display: inline-flex; align-items: stretch; border: 1px solid rgba(34, 36, 38, .25); border-radius: 3px;
+    font-size: .8em; line-height: 1.4; white-space: nowrap; color: rgba(0, 0, 0, .7); background: #fff; overflow: hidden;
+  }
+  .term-name { padding: .15em .5em; color: inherit; }
+  a.term-name:hover { text-decoration: none; color: var(--link); }
+  .term-chip .term-code { font-family: var(--mono); }
+  .term-action {
+    display: inline-flex; align-items: center; justify-content: center; width: 1.9em; padding: 0;
+    border: 0; border-left: 1px solid rgba(34, 36, 38, .15); background: transparent; color: rgba(0, 0, 0, .45);
+    font: inherit; font-weight: bold; cursor: pointer;
+  }
+  .term-action svg { width: .9em; height: .9em; }
+  .term-action.approve:hover { background: #e8f5ec; color: #1a7f37; }
+  .term-action.reject:hover { background: #fdecea; color: #b42318; }
+  .term-chip[data-state="approved"] { border-color: #1a7f37; background: #eef8f1; color: #14632b; }
+  .term-chip[data-state="approved"] .term-action.approve { background: #1a7f37; color: #fff; }
+  .term-chip[data-state="rejected"] { border-style: dashed; color: rgba(0, 0, 0, .4); background: #fafafa; }
+  .term-chip[data-state="rejected"] .term-name { text-decoration: line-through; }
+  .term-chip[data-state="rejected"] .term-action.reject { background: #b42318; color: #fff; }
+  .ontology-summary { margin-left: .6em; }
+  .term-none { font-size: .8em; color: var(--muted); font-style: italic; }
+  .ontology-btn { margin-left: .6em; padding: .25em .8em; font-size: .9em; }
+  .ontology-btn:disabled { cursor: progress; opacity: .7; }
+  .node-more { justify-self: end; color: var(--link); font-size: .9em; white-space: nowrap; display: inline-flex; align-items: center; gap: .3em; }
+  .node-more svg { width: .8em; height: .8em; transition: transform .15s ease; }
+  .node-row details[open] .node-more svg { transform: rotate(180deg); }
+  .node-details {
+    display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4em 1.5em;
+    margin: 0 .8em .8em; padding: .75em 1em; background: #fff;
+    border: 1px solid var(--border-soft); border-radius: 4px;
+  }
+  .node-details dt { color: rgba(0, 0, 0, .55); }
+  .node-details dd { margin: 0; min-width: 0; }
+  .node-identifiers { display: flex; flex-wrap: wrap; gap: .2em 1.2em; }
+  .node-identifiers a, .node-unit { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+  @media (max-width: 600px) {
+    .node-list-head { display: none; }
+    .node-summary { grid-template-columns: minmax(0, 1fr) auto; gap: .35em .75em; }
+    .node-description-cell { grid-column: 1 / -1; grid-row: 2; }
+    .ontology-btn { margin: .4em 0 0; display: block; }
+    .ontology-summary { display: block; margin: .3em 0 0; }
+    .node-details { grid-template-columns: minmax(0, 1fr); gap: .1em; }
+    .node-details dd + dt { margin-top: .5em; }
+  }
+
+  /* Tabs */
+  .tabs { display: flex; border-bottom: 1px solid #d4d4d5; margin-bottom: 1rem; }
+  .tab-btn {
+    font: inherit; background: none; border: 1px solid transparent; border-bottom: none;
+    border-radius: 4px 4px 0 0; padding: .9em 1.5em; margin-bottom: -1px; cursor: pointer; color: var(--text);
+  }
+  .tab-btn[aria-selected="true"] { background: #fff; border-color: #d4d4d5; font-weight: bold; }
+
+  /* Relationships (edges) */
+  .edge-list { list-style: none; margin: 0 0 1em; padding: 0; border: 1px solid var(--border); border-radius: 4px; }
+  .edge-row { padding: .7em .8em; }
+  .edge-row + .edge-row { border-top: 1px solid var(--border-soft); }
+  .edge-claim { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; }
+  .edge-node { font-weight: bold; overflow-wrap: anywhere; }
+  .edge-icon { width: 24px; height: 12px; flex: none; color: rgba(0, 0, 0, .6); }
+  .edge-list.excluded .edge-icon { color: #b42318; }
+  .edge-chip { display: inline-block; padding: .1em .5em; border: 1px solid rgba(34, 36, 38, .2); border-radius: 3px; font-size: .8em; line-height: 1.4; white-space: nowrap; color: rgba(0, 0, 0, .7); }
+  .edge-chip.sign-positive { border-color: #1a7f37; color: #1a7f37; }
+  .edge-chip.sign-negative { border-color: #b42318; color: #b42318; }
+  .edge-chip.sign-ambiguous { border-color: #6b7280; color: #6b7280; }
+  .edge-justification { margin: .35em 0 0; color: rgba(0, 0, 0, .75); overflow-wrap: anywhere; }
+  .edge-references { display: flex; flex-wrap: wrap; gap: .2em 1.2em; margin-top: .3em; }
+  .edge-references a { font-family: var(--mono); font-size: .85em; overflow-wrap: anywhere; }
+
+  .edge-matrix-legend { display: flex; flex-wrap: wrap; gap: .3em 1.2em; list-style: none; margin: 0 0 .6em; padding: 0; color: rgba(0, 0, 0, .7); }
+  .edge-matrix-legend li { display: flex; align-items: center; gap: .4em; }
+  .edge-matrix-swatch { width: 1em; height: 1em; border-radius: 2px; background: #2185d0; }
+  .edge-matrix-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 4px; }
+  .edge-matrix { border-collapse: collapse; font-size: .9em; }
+  .edge-matrix th, .edge-matrix td { border: 1px solid var(--border-soft); padding: .3em .45em; }
+  .edge-matrix thead th { vertical-align: bottom; background: #f9fafb; }
+  .edge-matrix thead th span {
+    display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg);
+    max-height: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold;
+  }
+  .edge-matrix tbody th {
+    position: sticky; left: 0; z-index: 1; max-width: 14em; background: #f9fafb;
+    text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .edge-matrix-corner { position: sticky; left: 0; z-index: 1; background: #f9fafb; }
+  .edge-matrix td { min-width: 2.6em; text-align: center; white-space: nowrap; }
+  .edge-matrix td.edge { background: #2185d0; }
+  .edge-matrix td.edge .edge-icon { color: #fff; vertical-align: middle; }
+  .edge-matrix td.none::after { content: "\00b7"; color: rgba(0, 0, 0, .25); }
+  .edge-matrix td.self { background: repeating-linear-gradient(135deg, #f3f4f6 0 3px, #fff 3px 6px); }
+  .edge-matrix tbody tr:hover th, .edge-matrix tbody tr:hover td:not(.edge) { background-color: #f1f5f9; }
+  .sign-positive.edge-matrix-swatch, .edge-matrix td.edge.sign-positive { background: #1a7f37; }
+  .sign-negative.edge-matrix-swatch, .edge-matrix td.edge.sign-negative { background: #b42318; }
+  .sign-ambiguous.edge-matrix-swatch, .edge-matrix td.edge.sign-ambiguous { background: #6b7280; }
+  @media (max-width: 600px) { .edge-matrix tbody th { max-width: 8em; } }
+
+  /* References */
+  .references-list { margin: 0; padding-left: 2.6em; }
+  .references-list li { overflow-wrap: break-word; margin-bottom: .4em; }
+
+  /* Sidebar */
+  .sidebar-container { background: #f5f5f5; border: 1px solid #e3e3e3; border-radius: 4px; padding: 1.5rem 1.5rem 1.6rem; }
+  .sidebar-container + .sidebar-container { margin-top: 1rem; }
+  .sidebar-container h2 { font-size: 1.3rem; margin: 0 0 1.2rem; }
+  .sidebar-container p { margin: 0; }
+  .license { background: #fff; border-radius: 4px; padding: .9rem 1rem; }
+  .license-title { display: flex; gap: .8rem; align-items: flex-start; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; width: 100%; }
+  .license-badge { flex: none; border: 1.5px solid #222; border-radius: 3px; padding: .1em .35em; font-size: .7em; font-weight: bold; letter-spacing: .03em; line-height: 1.3; margin-top: .25em; white-space: nowrap; }
+  .license-description { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--border-soft); }
+  .citation-note { margin-top: 1.2rem !important; }
+</style>
+</head>
+<body>
+<main class="page">
+  <!-- Loader: shown when there is no ?id= in the URL, or when loading fails -->
+  <div id="loader" class="loader" hidden>
+    <form id="load-form" autocomplete="off">
+      <label for="graph-id">Graph id</label>
+      <input type="text" id="graph-id" name="id" list="graph-ids" placeholder="e.g. hqxqj0gm" required>
+      <datalist id="graph-ids"></datalist>
+      <button class="btn primary" type="submit">Load</button>
+    </form>
+    <div class="loader-alt">
+      <span class="text-muted">or open a CausalJSON file:</span>
+      <input type="file" id="graph-file" accept=".json,application/json">
+    </div>
+    <details>
+      <summary class="text-muted small" style="cursor:pointer;margin-top:.7rem">or paste the JSON</summary>
+      <textarea id="graph-paste" placeholder='{"graph": {...}, "nodes": [...], "edges": [...]}'></textarea>
+      <button class="btn" type="button" id="paste-btn" style="margin-top:.5rem">Show graph</button>
+    </details>
+    <p id="load-error" class="load-error" hidden></p>
+  </div>
+
+  <div id="status" class="status" hidden></div>
+
+  <div id="record" class="record-grid" hidden>
+    <article id="article" class="main-record-content"></article>
+    <aside id="sidebar" class="sidebar" aria-label="Record details"></aside>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------------- *
+ * Settings and lookup tables
+ * ------------------------------------------------------------------------- */
+const API_BASE = "https://opencausal.org";
+
+const ROLE_COLORS = { exposure: "#009E73", outcome: "#D55E00", covariate: "#0072B2", unmeasured: "#8c9096" };
+
+const GRAPH_TYPES = {
+  dag: "Directed Acyclic Graph",
+  admg: "Acyclic Directed Mixed Graph",
+  mag: "Maximal Ancestral Graph",
+  pag: "Partial Ancestral Graph",
+  pdag: "Partially Directed Acyclic Graph",
+  cld: "Causal Loop Diagram",
+  other: "Other",
+};
+
+// marks: [mark at the source end, mark at the target end]; "arrow", "circle" or ""
+const EDGE_TYPES = {
+  directed:             { name: "Directed",             marks: ["", "arrow"],        symmetric: false, symbol: "→" },
+  bidirected:           { name: "Bidirected",           marks: ["arrow", "arrow"],   symmetric: true,  symbol: "↔" },
+  undirected:           { name: "Undirected",           marks: ["", ""],             symmetric: true,  symbol: "—" },
+  partially_directed:   { name: "Partially directed",   marks: ["circle", "arrow"],  symmetric: false, symbol: "o→" },
+  nondirected:          { name: "Nondirected",          marks: ["circle", "circle"], symmetric: true,  symbol: "o–o" },
+  partially_undirected: { name: "Partially undirected", marks: ["circle", ""],       symmetric: false, symbol: "o–" },
+};
+
+const SIGNS = {
+  positive:  { chip: "+ Positive",  legend: "Positive" },
+  negative:  { chip: "− Negative",  legend: "Negative" },
+  ambiguous: { chip: "± Ambiguous", legend: "Ambiguous" },
+};
+
+const LICENSES = {
+  "CC-BY-4.0":       ["Creative Commons Attribution 4.0 International", "CC BY",
+                      "Others may share and adapt the work for any purpose, as long as they credit the creator."],
+  "CC-BY-SA-4.0":    ["Creative Commons Attribution-ShareAlike 4.0 International", "CC BY-SA",
+                      "Others may share and adapt the work for any purpose, as long as they credit the creator and release adaptations under the same licence."],
+  "CC-BY-NC-4.0":    ["Creative Commons Attribution-NonCommercial 4.0 International", "CC BY-NC",
+                      "Others may share and adapt the work for non-commercial purposes, as long as they credit the creator."],
+  "CC-BY-NC-SA-4.0": ["Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International", "CC BY-NC-SA",
+                      "Others may share and adapt the work for non-commercial purposes, as long as they credit the creator and release adaptations under the same licence."],
+  "CC-BY-ND-4.0":    ["Creative Commons Attribution-NoDerivatives 4.0 International", "CC BY-ND",
+                      "Others may share the unchanged work for any purpose, as long as they credit the creator."],
+  "CC-BY-NC-ND-4.0": ["Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International", "CC BY-NC-ND",
+                      "Others may share the unchanged work for non-commercial purposes, as long as they credit the creator."],
+  "CC0-1.0":         ["Creative Commons Zero v1.0 Universal", "CC0",
+                      "Dedicated to the public domain: anyone may use the work for any purpose, without conditions."],
+  "MIT":             ["MIT License", "MIT", "Permissive licence: reuse is allowed if the copyright notice is kept."],
+  "Apache-2.0":      ["Apache License 2.0", "Apache", "Permissive licence: reuse is allowed if the notice and licence are kept."],
+};
+
+/* ------------------------------------------------------------------------- *
+ * Small DOM helpers (all text goes in as text, never as HTML)
+ * ------------------------------------------------------------------------- */
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function h(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  setAttrs(node, attrs);
+  append(node, children);
+  return node;
+}
+
+function s(tag, attrs, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  setAttrs(node, attrs);
+  append(node, children);
+  return node;
+}
+
+function setAttrs(node, attrs) {
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.setAttribute("class", value);
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+}
+
+function append(node, children) {
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : String(child));
+  }
+}
+
+const clean = (v) => (typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim() : v);
+const isHttpUrl = (v) => typeof v === "string" && /^https?:\/\/\S+$/i.test(v.trim());
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Plain text with line breaks kept, as the site shows descriptions.
+function textWithBreaks(text) {
+  const parts = [];
+  clean(text).split("\n").forEach((line, i) => { if (i) parts.push(h("br")); parts.push(line); });
+  return parts;
+}
+
+// Plain text with http(s) links made clickable (used for references).
+function linkify(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]]/g)) {
+    out.push(text.slice(last, m.index), h("a", { href: m[0], rel: "nofollow noopener", target: "_blank" }, m[0]));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+// CURIEs and URLs to links (node identifiers, edge references).
+function curieUrl(ref) {
+  ref = ref.trim();
+  if (isHttpUrl(ref)) return ref;
+  const m = ref.match(/^([A-Za-z0-9_.-]+):(.+)$/);
+  if (!m) return null;
+  const prefix = m[1].toLowerCase();
+  if (prefix === "doi") return "https://doi.org/" + m[2];
+  if (prefix === "pmid" || prefix === "pubmed") return "https://pubmed.ncbi.nlm.nih.gov/" + m[2] + "/";
+  return "https://bioregistry.io/" + ref;
+}
+
+function refLink(ref) {
+  const url = curieUrl(ref);
+  return url ? h("a", { href: url, rel: "nofollow noopener", target: "_blank" }, ref) : h("span", {}, ref);
+}
+
+/* ------------------------------------------------------------------------- *
+ * Icons
+ * ------------------------------------------------------------------------- */
+function orcidIcon() {
+  return s("svg", { class: "orcid-icon", viewBox: "0 0 16 16", "aria-hidden": "true" },
+    s("circle", { cx: 8, cy: 8, r: 8, fill: "#A6CE39" }),
+    s("text", { x: 8, y: 11.2, "text-anchor": "middle", "font-size": 8, "font-weight": 700,
+                "font-family": "Helvetica, Arial, sans-serif", fill: "#fff" }, "iD"));
+}
+
+function unlockIcon() {
+  return s("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", fill: "none", stroke: "currentColor", "stroke-width": 1.8 },
+    s("rect", { x: 2.5, y: 7, width: 11, height: 7.5, rx: 1.3, fill: "currentColor", stroke: "none" }),
+    s("path", { d: "M5 7V4.8a3 3 0 0 1 5.8-1" }));
+}
+
+function chevronIcon() {
+  return s("svg", { viewBox: "0 0 10 10", "aria-hidden": "true" },
+    s("path", { d: "M1 3l4 4 4-4", fill: "none", stroke: "currentColor", "stroke-width": 1.6 }));
+}
+
+// Small edge glyph: a line with the edge type's end marks (arrowheads / circles).
+function edgeIcon(type, excluded) {
+  const label = excluded ? "Excluded" : (EDGE_TYPES[type] || { name: type }).name;
+  const marks = excluded ? ["", ""] : (EDGE_TYPES[type] || EDGE_TYPES.directed).marks;
+  const svg = s("svg", { class: "edge-icon", viewBox: "0 0 24 12", role: "img", "aria-label": label },
+    s("title", {}, label));
+  let x1 = 3, x2 = 21;
+  const end = (mark, x, dir) => {
+    if (mark === "arrow") {
+      svg.append(s("polygon", { points: `${x},6 ${x - 6 * dir},2.5 ${x - 6 * dir},9.5`, fill: "currentColor" }));
+      return x - 5 * dir;
+    }
+    if (mark === "circle") {
+      svg.append(s("circle", { cx: x - 2.6 * dir, cy: 6, r: 2.4, fill: "none", stroke: "currentColor", "stroke-width": 1.4 }));
+      return x - 5 * dir;
+    }
+    return x;
+  };
+  x1 = end(marks[0], x1, -1);
+  x2 = end(marks[1], x2, 1);
+  svg.prepend(s("line", { x1, y1: 6, x2, y2: 6, stroke: "currentColor", "stroke-width": 2.2 }));
+  if (excluded) svg.append(s("line", { x1: 9.5, y1: 11, x2: 14.5, y2: 1, stroke: "currentColor", "stroke-width": 1.8 }));
+  return svg;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Graph figure, drawn from node positions and edge curvature
+ * ------------------------------------------------------------------------- */
+const _measureCtx = document.createElement("canvas").getContext("2d");
+function textWidth(text, fontSize) {
+  if (!_measureCtx) return text.length * fontSize * 0.56;
+  _measureCtx.font = `600 ${fontSize}px Helvetica, Arial, sans-serif`;
+  return _measureCtx.measureText(text).width;
+}
+
+function wrapLabel(text, maxChars = 18) {
+  const lines = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (!line) line = word;
+    else if ((line + " " + word).length <= maxChars) line += " " + word;
+    else { lines.push(line); line = word; }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
+}
+
+function nodeColor(node) {
+  if (node.unmeasured) return ROLE_COLORS.unmeasured;
+  return ROLE_COLORS[node.role] || ROLE_COLORS.covariate;
+}
+
+function drawGraph(doc) {
+  const nodes = doc.nodes || [];
+  const W = 1600, H = 900, MARGIN = 130;
+  const flipY = (doc.graph && doc.graph.layout && doc.graph.layout.coordinate_system) === "cartesian";
+
+  // 1. Node centres in data units (circle layout if any position is missing)
+  let pts = nodes.map((n) => {
+    const p = n.position;
+    return p && Number.isFinite(+p.x) && Number.isFinite(+p.y) ? { x: +p.x, y: flipY ? -p.y : +p.y } : null;
+  });
+  const spread = (arr) => Math.max(...arr) - Math.min(...arr);
+  if (pts.some((p) => !p) || (nodes.length > 1 && spread(pts.map((p) => p.x)) === 0 && spread(pts.map((p) => p.y)) === 0)) {
+    pts = nodes.map((_, i) => ({ x: Math.cos((2 * Math.PI * i) / nodes.length), y: Math.sin((2 * Math.PI * i) / nodes.length) }));
+  }
+
+  // 2. Fit centres into the canvas
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const minX = Math.min(...xs), minY = Math.min(...ys);
+  const spanX = spread(xs) || 0, spanY = spread(ys) || 0;
+  const scale = Math.min(spanX ? (W - 2 * MARGIN) / spanX : Infinity, spanY ? (H - 2 * MARGIN) / spanY : Infinity);
+  const k = Number.isFinite(scale) ? scale : 1;
+  const offX = (W - spanX * k) / 2, offY = (H - spanY * k) / 2;
+  const pos = {};
+  nodes.forEach((n, i) => { pos[n.id] = { x: (pts[i].x - minX) * k + offX, y: (pts[i].y - minY) * k + offY }; });
+
+  // 3. Node size follows the closest pair of nodes
+  let dmin = Infinity;
+  const P = Object.values(pos);
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) dmin = Math.min(dmin, Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y));
+  const r = Number.isFinite(dmin) ? Math.max(18, Math.min(40.4, 0.2 * dmin)) : 40.4;
+  const fontSize = 0.428 * r, lineH = 0.535 * r, stroke = 0.079 * r;
+  const headLen = 0.5 * r, headHalf = 0.214 * r, ringR = 0.16 * r;
+
+  const bbox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const grow = (x, y) => { bbox.x0 = Math.min(bbox.x0, x); bbox.y0 = Math.min(bbox.y0, y); bbox.x1 = Math.max(bbox.x1, x); bbox.y1 = Math.max(bbox.y1, y); };
+
+  // 4. Edges
+  const edgeGroup = s("g", { stroke: "#6b7280", "stroke-width": stroke.toFixed(2), fill: "none", opacity: 0.95 });
+  const headGroup = s("g", { fill: "#4b5563", stroke: "none" });
+  const unit = (dx, dy) => { const L = Math.hypot(dx, dy) || 1; return { x: dx / L, y: dy / L }; };
+  const fmt = (v) => v.toFixed(1);
+
+  for (const e of doc.edges || []) {
+    const a = pos[e.source], b = pos[e.target];
+    if (!a || !b || e.source === e.target) continue;
+    const spec = EDGE_TYPES[e.type] || EDGE_TYPES.directed;
+    const c = Number(e.curvature) || 0;
+    const ctrl = c ? { x: (a.x + b.x) / 2 + c * (b.y - a.y), y: (a.y + b.y) / 2 - c * (b.x - a.x) } : null;
+    const uA = ctrl ? unit(ctrl.x - a.x, ctrl.y - a.y) : unit(b.x - a.x, b.y - a.y);   // leaving the source
+    const uB = ctrl ? unit(ctrl.x - b.x, ctrl.y - b.y) : unit(a.x - b.x, a.y - b.y);   // leaving the target
+    let start = { x: a.x + r * uA.x, y: a.y + r * uA.y };
+    let end = { x: b.x + r * uB.x, y: b.y + r * uB.y };
+
+    // End marks; `u` points away from the node along the edge
+    const mark = (kind, p, u) => {
+      if (kind === "arrow") {
+        const base = { x: p.x + headLen * u.x, y: p.y + headLen * u.y };
+        headGroup.append(s("polygon", { points: [
+          `${fmt(p.x)},${fmt(p.y)}`,
+          `${fmt(base.x - headHalf * u.y)},${fmt(base.y + headHalf * u.x)}`,
+          `${fmt(base.x + headHalf * u.y)},${fmt(base.y - headHalf * u.x)}`].join(" ") }));
+        return p;
+      }
+      if (kind === "circle") {
+        headGroup.append(s("circle", { cx: fmt(p.x + ringR * u.x), cy: fmt(p.y + ringR * u.y), r: fmt(ringR),
+                                       fill: "#fff", stroke: "#4b5563", "stroke-width": stroke.toFixed(2) }));
+        return { x: p.x + 2 * ringR * u.x, y: p.y + 2 * ringR * u.y };
+      }
+      return p;
+    };
+    start = mark(spec.marks[0], start, uA);
+    end = mark(spec.marks[1], end, uB);
+
+    if (ctrl) {
+      edgeGroup.append(s("path", { d: `M${fmt(start.x)},${fmt(start.y)} Q${fmt(ctrl.x)},${fmt(ctrl.y)} ${fmt(end.x)},${fmt(end.y)}` }));
+      for (let t = 0; t <= 1; t += 0.05) {
+        const mt = 1 - t;
+        grow(mt * mt * start.x + 2 * mt * t * ctrl.x + t * t * end.x, mt * mt * start.y + 2 * mt * t * ctrl.y + t * t * end.y);
+      }
+    } else {
+      edgeGroup.append(s("line", { x1: fmt(start.x), y1: fmt(start.y), x2: fmt(end.x), y2: fmt(end.y) }));
+    }
+  }
+
+  // 5. Nodes (circles) and their labels
+  const circleGroup = s("g", {});
+  const labelGroup = s("g", { "font-family": "Helvetica, Arial, sans-serif", "font-size": fontSize.toFixed(1),
+                              "font-weight": 600, fill: "#fff", "text-anchor": "middle" });
+  for (const n of nodes) {
+    const p = pos[n.id];
+    const color = nodeColor(n);
+    const label = clean(n.label) || n.id;
+    const tip = [label, clean(n.description)].filter(Boolean).join("\n");
+    circleGroup.append(s("circle", { cx: fmt(p.x), cy: fmt(p.y), r: fmt(r), fill: color }, s("title", {}, tip)));
+    grow(p.x - r, p.y - r); grow(p.x + r, p.y + r);
+
+    const lines = wrapLabel(label);
+    const width = Math.max(...lines.map((l) => textWidth(l, fontSize))) + 0.6 * r;
+    const height = 0.75 * r + (lines.length - 1) * lineH;
+    const top = p.y + r + 0.035 * r;
+    labelGroup.append(s("rect", { x: fmt(p.x - width / 2), y: fmt(top), width: fmt(width), height: fmt(height),
+                                  rx: fmt(0.24 * height), fill: color }));
+    lines.forEach((line, i) => labelGroup.append(s("text", { x: fmt(p.x), y: fmt(top + 0.537 * r + i * lineH) }, line)));
+    grow(p.x - width / 2, top); grow(p.x + width / 2, top + height);
+  }
+
+  // 6. Frame the drawing in a 16:9 view box, like the site's figure
+  if (!Number.isFinite(bbox.x0)) { bbox.x0 = 0; bbox.y0 = 0; bbox.x1 = W; bbox.y1 = H; }
+  const pad = 40;
+  let vx = bbox.x0 - pad, vy = bbox.y0 - pad, vw = bbox.x1 - bbox.x0 + 2 * pad, vh = bbox.y1 - bbox.y0 + 2 * pad;
+  if (vw / vh < 16 / 9) { const nw = vh * 16 / 9; vx -= (nw - vw) / 2; vw = nw; }
+  else { const nh = vw * 9 / 16; vy -= (nh - vh) / 2; vh = nh; }
+
+  return s("svg", { viewBox: `${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}`, role: "img",
+                    "aria-label": `Causal graph with ${plural(nodes.length, "node")} and ${plural((doc.edges || []).length, "edge")}` },
+    s("rect", { x: fmt(vx), y: fmt(vy), width: fmt(vw), height: fmt(vh), fill: "#fff" }),
+    edgeGroup, headGroup, circleGroup, labelGroup);
+}
+
+/* ------------------------------------------------------------------------- *
+ * Page sections
+ * ------------------------------------------------------------------------- */
+function formatDate(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return null;
+  return d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+function personName(agent) {
+  if (agent.name) return clean(agent.name);
+  return [clean(agent.given_name), clean(agent.family_name)].filter(Boolean).join(" ");
+}
+
+function citeName(agent) {
+  if (!agent.family_name) return clean(agent.name) || "";
+  const initials = (clean(agent.given_name) || "").split(/\s+/).filter(Boolean)
+    .map((part) => part.split("-").filter(Boolean).map((p) => p[0].toUpperCase() + ".").join("-")).join(" ");
+  return initials ? `${clean(agent.family_name)}, ${initials}` : clean(agent.family_name);
+}
+
+function citation(meta, graphId) {
+  const names = (meta.authors || []).map(citeName).filter(Boolean);
+  let authors = names[0] || "";
+  if (names.length === 2) authors = `${names[0]}, & ${names[1]}`;
+  else if (names.length > 2) authors = `${names.slice(0, -1).join(", ")}, & ${names[names.length - 1]}`;
+  const year = meta.created ? new Date(meta.created).getUTCFullYear() : "n.d.";
+  const title = clean(meta.title) || "Untitled graph";
+  const link = meta.doi ? `https://doi.org/${meta.doi}` : `${API_BASE}/graph/${graphId}/`;
+  return `${authors ? authors + " " : ""}(${year}). ${title}${/[.?!]$/.test(title) ? "" : "."} ${meta.publisher || "Open Causal"}. ${link}`;
+}
+
+function sortedNodes(nodes) {
+  const rank = (n) => (n.role === "exposure" ? 0 : n.role === "outcome" ? 1 : 2);
+  return nodes.map((n, i) => ({ n, i })).sort((a, b) => rank(a.n) - rank(b.n) || a.i - b.i).map((x) => x.n);
+}
+
+function roleText(n) {
+  const parts = [];
+  if (n.role === "exposure") parts.push("Exposure");
+  if (n.role === "outcome") parts.push("Outcome");
+  if (n.unmeasured) parts.push("Unmeasured");
+  return parts.join(" · ");
+}
+
+function sectionRecordInfo(meta) {
+  const left = h("div", {});
+  const date = meta.created && formatDate(meta.created);
+  if (date) left.append(h("span", { title: "Publication date" }, `Published ${date}`));
+  if (meta.version !== undefined && meta.version !== null) left.append(h("span", { class: "text-muted" }, `${date ? " | " : ""}Version v${meta.version}`));
+  const labels = h("div", { class: "record-labels" });
+  if (meta.type) labels.append(h("span", { class: "label", title: meta.type, "aria-label": "Resource type" }, GRAPH_TYPES[meta.type] || meta.type));
+  labels.append(h("span", { class: "label open", title: "The record and files are publicly accessible." }, unlockIcon(), "Open"));
+  return h("section", { class: "record-info", "aria-label": "Publication date and version number" }, left, labels);
+}
+
+function sectionTitle(meta) {
+  const affiliations = [];
+  const indexOf = (aff) => {
+    const name = clean(aff.name);
+    if (!name) return null;
+    let i = affiliations.indexOf(name);
+    if (i < 0) { affiliations.push(name); i = affiliations.length - 1; }
+    return i + 1;
+  };
+  const creators = h("ul", { class: "creatibutors" });
+  for (const a of meta.authors || []) {
+    const sups = (a.affiliations || []).map(indexOf).filter(Boolean);
+    const nameEl = h("span", { class: "creatibutor-name" }, personName(a), sups.length ? h("sup", {}, sups.join(",")) : null);
+    const li = h("li", {});
+    if (a.orcid) {
+      li.append(
+        h("a", { class: "creatibutor-link", href: `${API_BASE}/search/?q=${encodeURIComponent(a.orcid)}&scope=authors`,
+                 title: `Graphs by ${personName(a)}`, target: "_blank", rel: "noopener" }, nameEl),
+        h("a", { href: `https://orcid.org/${a.orcid}`, target: "_blank", rel: "noopener",
+                 "aria-label": `${personName(a)}'s ORCID profile`, title: `${personName(a)}'s ORCID profile` }, orcidIcon()));
+    } else li.append(nameEl);
+    creators.append(li);
+  }
+  const affBox = affiliations.length
+    ? h("section", { class: "affiliations", "aria-label": "Affiliations for contributors" },
+        h("ul", {}, affiliations.map((name, i) => h("li", {}, h("sup", {}, i + 1), " ", name))))
+    : null;
+  return h("section", { "aria-label": "Record title and creators" },
+    h("h1", { id: "record-title" }, clean(meta.title) || "Untitled graph"),
+    (meta.authors || []).length ? creators : null, affBox);
+}
+
+function sectionFigure(doc) {
+  return h("section", { class: "block", "aria-label": "Visualisation" },
+    h("h2", {}, "Visualisation"), h("div", { class: "graph-figure" }, drawGraph(doc)));
+}
+
+function sectionDescription(meta) {
+  if (!clean(meta.description)) return null;
+  return h("section", { class: "block rich-text", "aria-label": "Record description" },
+    h("h2", {}, "Description"), h("p", {}, textWithBreaks(meta.description)));
+}
+
+function sectionContext(meta) {
+  const fields = [["research_question", "Research question"], ["statistical_unit", "Statistical unit"], ["population", "Population"]]
+    .filter(([key]) => clean(meta[key]));
+  if (!fields.length) return null;
+  return h("section", { class: "block rich-text", "aria-label": "Contextual details" },
+    h("h2", {}, "Contextual details"),
+    fields.map(([key, title]) => [h("h3", {}, title), h("p", {}, textWithBreaks(meta[key]))]));
+}
+
+/* ------------------------------------------------------------------------- *
+ * Ontology matching (DUMMY)
+ * ------------------------------------------------------------------------- */
+// Graphs rendered on this page, by id, so the dummy matcher can see their nodes.
+const loadedGraphs = new Map();
+
+// Keyword -> ontology terms. Placeholder data only, for the demo.
+const DUMMY_ONTOLOGY_TERMS = [
+  [/breast\s*cancer\s*in\s*family|family\s*history/i, [{ ontology: "SNOMED CT", prefix: "snomedct", code: "429740004", label: "Family history of breast cancer" }]],
+  [/breast\s*cancer/i,     [{ ontology: "SNOMED CT", prefix: "snomedct", code: "254837009", label: "Malignant neoplasm of breast" },
+                            { ontology: "MeSH", prefix: "mesh", code: "D001943", label: "Breast Neoplasms" }]],
+  [/current\s*alcohol/i,   [{ ontology: "SNOMED CT", prefix: "snomedct", code: "219006", label: "Current drinker of alcohol" },
+                            { ontology: "MeSH", prefix: "mesh", code: "D000428", label: "Alcohol Drinking" }]],
+  [/alcohol/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D000428", label: "Alcohol Drinking" }]],
+  [/menarche/i,            [{ ontology: "LOINC", prefix: "loinc", code: "42798-9", label: "Age at menarche" },
+                            { ontology: "MeSH", prefix: "mesh", code: "D008594", label: "Menarche" }]],
+  [/breast\s*feeding|breastfeeding/i, [{ ontology: "MeSH", prefix: "mesh", code: "D001942", label: "Breast Feeding" }]],
+  [/calcium/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D002137", label: "Calcium, Dietary" }]],
+  [/fruit|vegetable/i,     [{ ontology: "MeSH", prefix: "mesh", code: "D005638", label: "Fruit" },
+                            { ontology: "MeSH", prefix: "mesh", code: "D014675", label: "Vegetables" }]],
+  [/smok|tobacco/i,        [{ ontology: "SNOMED CT", prefix: "snomedct", code: "77176002", label: "Smoker" },
+                            { ontology: "MeSH", prefix: "mesh", code: "D012907", label: "Smoking" }]],
+  [/\bbmi\b|body\s*mass/i, [{ ontology: "LOINC", prefix: "loinc", code: "39156-5", label: "Body mass index" },
+                            { ontology: "MeSH", prefix: "mesh", code: "D015992", label: "Body Mass Index" }]],
+  [/physical\s*activity|exercise/i, [{ ontology: "MeSH", prefix: "mesh", code: "D015444", label: "Exercise" }]],
+  [/education/i,           [{ ontology: "MeSH", prefix: "mesh", code: "D004522", label: "Educational Status" }]],
+  [/income|socioeconomic/i,[{ ontology: "MeSH", prefix: "mesh", code: "D012959", label: "Socioeconomic Factors" }]],
+  [/parity|pregnan/i,      [{ ontology: "MeSH", prefix: "mesh", code: "D010298", label: "Parity" }]],
+  [/menopaus/i,            [{ ontology: "MeSH", prefix: "mesh", code: "D008593", label: "Menopause" }]],
+  [/hormone/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D006728", label: "Hormones" }]],
+  [/\bage\b/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D000367", label: "Age Factors" }]],
+  [/\bsex\b|gender/i,      [{ ontology: "MeSH", prefix: "mesh", code: "D012723", label: "Sex Factors" }]],
+];
+
+/**
+ * DUMMY: find ontology terms for every node of a graph.
+ *
+ * @param {string} graphId  Open Causal graph id, e.g. "hqxqj0gm"
+ * @returns {Promise<Object<string, Array<{ontology, prefix, code, label}>>>}
+ *          node id -> matched terms (an empty array when nothing matched)
+ *
+ * Replace the body with a call to the real matching service, e.g.
+ *   const r = await fetch(`/api/ontology-matches/?graph=${encodeURIComponent(graphId)}`);
+ *   return r.json();
+ */
+async function findOntologyMatches(graphId) {
+  await new Promise((resolve) => setTimeout(resolve, 600)); // pretend to call a server
+  const doc = loadedGraphs.get(graphId);
+  if (!doc) throw new Error(`Graph "${graphId}" is not loaded.`);
+  const matches = {};
+  for (const n of doc.nodes || []) {
+    const text = clean(n.label) || n.id;
+    const hit = DUMMY_ONTOLOGY_TERMS.find(([re]) => re.test(text));
+    matches[n.id] = hit ? hit[1].map((t) => ({ ...t })) : [];
+  }
+  return matches;
+}
+
+/* Approve / reject decisions on suggested terms --------------------------- */
+// graphId -> Map("<nodeId>|<prefix>:<code>" -> { nodeId, term, state }), state is "approved" or "rejected".
+// Kept across re-runs of the matcher, so a decision survives "Find ontology matches again".
+const ontologyDecisions = new Map();
+
+const termKey = (nodeId, t) => `${nodeId}|${t.prefix}:${t.code}`;
+
+function decisionsFor(graphId) {
+  if (!ontologyDecisions.has(graphId)) ontologyDecisions.set(graphId, new Map());
+  return ontologyDecisions.get(graphId);
+}
+
+/**
+ * Decisions made so far for a graph, grouped by node:
+ *   { nodeId: { approved: [term, ...], rejected: [term, ...] } }
+ */
+function getOntologyDecisions(graphId) {
+  const out = {};
+  for (const { nodeId, term, state } of decisionsFor(graphId).values()) {
+    out[nodeId] = out[nodeId] || { approved: [], rejected: [] };
+    out[nodeId][state].push(term);
+  }
+  return out;
+}
+
+/**
+ * DUMMY: store one decision. state is "approved", "rejected" or null (undone).
+ * Replace with a call to your backend when there is one.
+ */
+async function saveOntologyDecision(graphId, nodeId, term, state) {
+  console.info("[dummy] saveOntologyDecision", { graphId, nodeId, term: `${term.prefix}:${term.code}`, state });
+}
+
+function checkIcon() {
+  return s("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
+    s("path", { d: "M3 8.5l3.2 3.2L13 4.8", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+}
+
+function crossIcon() {
+  return s("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
+    s("path", { d: "M4 4l8 8M12 4l-8 8", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round" }));
+}
+
+function termChip(t, nodeId, nodeLabel, graphId, onChange) {
+  const url = curieUrl(`${t.prefix}:${t.code}`);
+  const content = [t.ontology, " ", h("span", { class: "term-code" }, t.code)];
+  const title = t.label ? `${t.label} (${t.ontology} ${t.code})` : `${t.ontology} ${t.code}`;
+  const name = url
+    ? h("a", { class: "term-name", href: url, target: "_blank", rel: "nofollow noopener", title }, content)
+    : h("span", { class: "term-name", title }, content);
+
+  const store = decisionsFor(graphId);
+  const key = termKey(nodeId, t);
+  const chip = h("span", { class: "term-chip", "data-state": "suggested" }, name);
+  const buttons = {};
+
+  const show = (state) => {
+    chip.dataset.state = state || "suggested";
+    buttons.approved.setAttribute("aria-pressed", String(state === "approved"));
+    buttons.rejected.setAttribute("aria-pressed", String(state === "rejected"));
+    buttons.approved.title = state === "approved" ? "Approved (click to undo)" : "Approve this term";
+    buttons.rejected.title = state === "rejected" ? "Rejected (click to undo)" : "Reject this term";
+  };
+
+  [["approved", "approve", "Approve", checkIcon], ["rejected", "reject", "Reject", crossIcon]].forEach(([state, cls, verb, icon]) => {
+    const b = h("button", { type: "button", class: `term-action ${cls}`, "aria-label": `${verb} ${t.ontology} ${t.code} for ${nodeLabel}` }, icon());
+    b.addEventListener("click", (event) => {
+      event.preventDefault();   // keep the click from opening/closing the row's <details>
+      event.stopPropagation();
+      const next = store.get(key)?.state === state ? null : state; // same button again = undo
+      if (next) store.set(key, { nodeId, term: t, state: next }); else store.delete(key);
+      show(next);
+      saveOntologyDecision(graphId, nodeId, t, next);
+      onChange();
+    });
+    buttons[state] = b;
+    chip.append(b);
+  });
+
+  show(store.get(key)?.state);
+  return chip;
+}
+
+function ontologyControls(graphId, list) {
+  const btn = h("button", { type: "button", class: "btn ontology-btn" }, "Find ontology matches");
+  const summary = h("span", { class: "ontology-summary text-muted small", "aria-live": "polite" });
+
+  const updateSummary = () => {
+    const chips = [...list.querySelectorAll(".term-chip")];
+    if (!chips.length) { summary.textContent = ""; return; }
+    const count = (st) => chips.filter((c) => c.dataset.state === st).length;
+    summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review`;
+  };
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Finding matches…";
+    try {
+      const matches = await findOntologyMatches(graphId);
+      list.querySelectorAll(".node-row").forEach((row) => {
+        const nodeId = row.dataset.nodeId;
+        const nodeLabel = row.querySelector(".node-label").textContent;
+        const terms = matches[nodeId] || [];
+        row.querySelector(".node-terms").replaceChildren(
+          ...(terms.length ? terms.map((t) => termChip(t, nodeId, nodeLabel, graphId, updateSummary))
+                           : [h("span", { class: "term-none" }, "No matches")]));
+      });
+      btn.textContent = "Find ontology matches again";
+      updateSummary();
+    } catch (err) {
+      btn.textContent = "Find ontology matches";
+      alert(`Ontology matching failed: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return [btn, summary];
+}
+
+function sectionNodes(nodes, graphId) {
+  const rows = nodes.map((n) => {
+    const classes = ["node-row"];
+    if (n.unmeasured) classes.push("node-unmeasured");
+    else if (n.role === "exposure") classes.push("node-exposure");
+    else if (n.role === "outcome") classes.push("node-outcome");
+    const role = roleText(n);
+    const summaryChildren = [
+      h("span", { class: "node-name" }, h("span", { class: "node-label" }, clean(n.label) || n.id), role ? h("span", { class: "node-role" }, role) : null),
+      h("span", { class: "node-description-cell" },
+        clean(n.description) ? h("span", { class: "node-description" }, clean(n.description))
+                             : h("span", { class: "node-description text-muted" }, "No description"),
+        h("span", { class: "node-terms" })),
+    ];
+
+    // Extra fields go behind a toggle, as on the site
+    const details = [];
+    if (n.variable_type) details.push(["Variable type", n.variable_type.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())]);
+    if (clean(n.unit)) details.push(["Unit", h("span", { class: "node-unit" }, clean(n.unit))]);
+    if (n.time_point !== undefined && n.time_point !== null) details.push(["Time point", String(n.time_point)]);
+    if ((n.identifiers || []).length) details.push(["Identifiers", h("span", { class: "node-identifiers" }, n.identifiers.map(refLink))]);
+
+    if (!details.length) return h("li", { class: classes.join(" "), "data-node-id": n.id }, h("div", { class: "node-summary" }, summaryChildren));
+    return h("li", { class: classes.join(" "), "data-node-id": n.id },
+      h("details", {},
+        h("summary", { class: "node-summary" }, summaryChildren, h("span", { class: "node-more" }, "Details", chevronIcon())),
+        h("dl", { class: "node-details" }, details.map(([dt, dd]) => [h("dt", {}, dt), h("dd", {}, dd)]))));
+  });
+
+  const toggles = rows.map((r) => r.querySelector("details")).filter(Boolean);
+  let expandBtn = null;
+  if (toggles.length) {
+    expandBtn = h("button", { type: "button", class: "node-expand-all" }, "Expand all");
+    const update = () => { const all = toggles.every((d) => d.open); expandBtn.textContent = all ? "Collapse all" : "Expand all"; return all; };
+    expandBtn.addEventListener("click", () => { const open = !update(); toggles.forEach((d) => { d.open = open; }); update(); });
+    toggles.forEach((d) => d.addEventListener("toggle", update));
+  }
+
+  const list = h("div", { class: "node-list" },
+    h("div", { class: "node-list-head", "aria-hidden": "true" }, h("span", {}, "Node"), h("span", {}, "Description")),
+    h("ul", {}, rows));
+
+  return h("section", { class: "block", "aria-label": "Variables" },
+    h("h2", {}, "Variables"),
+    h("div", { class: "node-list-toolbar" },
+      h("span", { class: "text-muted small" }, plural(nodes.length, "node"), expandBtn ? [" · ", expandBtn] : null),
+      graphId ? ontologyControls(graphId, list) : null),
+    list);
+}
+
+function edgeRow(e, labelOf, excluded) {
+  const chips = [];
+  if (!excluded) {
+    if (SIGNS[e.sign]) chips.push(h("span", { class: `edge-chip sign-${e.sign}` }, SIGNS[e.sign].chip));
+    if (e.strength !== undefined && e.strength !== null) chips.push(h("span", { class: "edge-chip" }, `Strength ${e.strength}`));
+    if (e.delayed) chips.push(h("span", { class: "edge-chip" }, "Delayed"));
+  }
+  return h("li", { class: "edge-row" },
+    h("div", { class: "edge-claim" },
+      h("span", { class: "edge-node" }, labelOf(e.source)), edgeIcon(e.type || "directed", excluded),
+      h("span", { class: "edge-node" }, labelOf(e.target)), chips),
+    clean(e.justification) ? h("p", { class: "edge-justification" }, textWithBreaks(e.justification)) : null,
+    (e.references || []).length ? h("div", { class: "edge-references" }, e.references.map(refLink)) : null);
+}
+
+function edgeMatrix(nodes, edges, labelOf) {
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const cells = new Map();
+  const put = (r, c, e, title) => { if (!cells.has(`${r},${c}`)) cells.set(`${r},${c}`, { e, title }); };
+  const signs = new Set(), types = new Set();
+  for (const e of edges) {
+    const r = index.get(e.source), c = index.get(e.target);
+    if (r === undefined || c === undefined) continue;
+    const spec = EDGE_TYPES[e.type] || EDGE_TYPES.directed;
+    signs.add(SIGNS[e.sign] ? e.sign : "none");
+    types.add(EDGE_TYPES[e.type] ? e.type : "directed");
+    if (spec.symmetric) {
+      const title = `${labelOf(e.source)} and ${labelOf(e.target)}: ${spec.name.toLowerCase()}`;
+      put(r, c, e, title); put(c, r, e, title);
+    } else {
+      put(r, c, e, `${labelOf(e.source)} ${spec.symbol} ${labelOf(e.target)}: ${spec.name.toLowerCase()}`);
+    }
+  }
+
+  const signLegend = h("ul", { class: "edge-matrix-legend small" },
+    ["positive", "negative", "ambiguous", "none"].filter((sg) => signs.has(sg)).map((sg) =>
+      h("li", {}, h("span", { class: `edge-matrix-swatch sign-${sg}` }), sg === "none" ? "No sign given" : SIGNS[sg].legend)));
+  const typeLegend = h("ul", { class: "edge-matrix-legend small" },
+    Object.keys(EDGE_TYPES).filter((t) => types.has(t)).map((t) => h("li", {}, edgeIcon(t), EDGE_TYPES[t].name)));
+
+  const head = h("tr", {}, h("td", { class: "edge-matrix-corner" }), nodes.map((n) => h("th", { scope: "col" }, h("span", {}, labelOf(n.id)))));
+  const body = nodes.map((rowNode, r) => h("tr", {},
+    h("th", { scope: "row", title: labelOf(rowNode.id) }, labelOf(rowNode.id)),
+    nodes.map((_, c) => {
+      if (r === c) return h("td", { class: "self" });
+      const cell = cells.get(`${r},${c}`);
+      if (!cell) return h("td", { class: "none" });
+      const sign = SIGNS[cell.e.sign] ? cell.e.sign : "none";
+      return h("td", { class: `edge sign-${sign}`, title: cell.title }, edgeIcon(cell.e.type || "directed"));
+    })));
+
+  return [
+    h("p", { class: "text-muted small" }, "Read across: each marked cell is an edge from the row's variable to the column's."),
+    signLegend, typeLegend,
+    h("div", { class: "edge-matrix-wrap" }, h("table", { class: "edge-matrix" }, h("thead", {}, head), h("tbody", {}, body))),
+  ];
+}
+
+function sectionEdges(doc, nodesInOrder) {
+  const edges = doc.edges || [];
+  const excludedEdges = doc.excluded_edges || [];
+  const labels = new Map((doc.nodes || []).map((n) => [n.id, clean(n.label) || n.id]));
+  const labelOf = (id) => labels.get(id) || id;
+
+  const listPanel = h("div", { role: "tabpanel" },
+    h("ul", { class: "edge-list" }, edges.map((e) => edgeRow(e, labelOf, false))),
+    excludedEdges.length ? [
+      h("h3", {}, "Excluded relationships"),
+      h("p", { class: "text-muted small" }, "Pairs the authors considered and ruled out: no direct causal relationship in either direction."),
+      h("ul", { class: "edge-list excluded" }, excludedEdges.map((e) => edgeRow(e, labelOf, true))),
+    ] : null);
+  const matrixPanel = h("div", { role: "tabpanel", hidden: true }, edgeMatrix(nodesInOrder, edges, labelOf));
+
+  const tabs = h("div", { class: "tabs", role: "tablist" });
+  [["List", listPanel], ["Matrix", matrixPanel]].forEach(([name, panel], i) => {
+    const btn = h("button", { type: "button", class: "tab-btn", role: "tab", "aria-selected": i === 0 ? "true" : "false" }, name);
+    btn.addEventListener("click", () => {
+      tabs.querySelectorAll(".tab-btn").forEach((b) => b.setAttribute("aria-selected", "false"));
+      btn.setAttribute("aria-selected", "true");
+      listPanel.hidden = panel !== listPanel;
+      matrixPanel.hidden = panel !== matrixPanel;
+    });
+    tabs.append(btn);
+  });
+
+  return h("section", { class: "block", "aria-label": "Relationships" },
+    h("h2", {}, "Relationships"),
+    h("p", { class: "text-muted small" }, plural(edges.length, "edge")),
+    tabs, listPanel, matrixPanel);
+}
+
+function sectionReferences(meta) {
+  const refs = (meta.references || []).map(clean).filter(Boolean);
+  if (!refs.length) return null;
+  return h("section", { class: "block rich-text", "aria-label": "References" },
+    h("h2", {}, "References"),
+    h("ol", { class: "references-list" }, refs.map((r) => h("li", {}, linkify(r)))));
+}
+
+function sidebarBox(title, ...content) {
+  return h("div", { class: "sidebar-container" }, h("h2", {}, title), content);
+}
+
+function buildSidebar(meta, graphId) {
+  const boxes = [];
+  if (meta.doi) {
+    boxes.push(sidebarBox("DOI",
+      h("a", { href: `https://doi.org/${meta.doi}`, target: "_blank", rel: "noopener noreferrer", title: "Open DOI link in new tab" }, meta.doi)));
+  }
+  if (meta.license) {
+    const [name, badge, desc] = LICENSES[meta.license] || [meta.license, meta.license, null];
+    const descEl = h("div", { class: "license-description", hidden: true },
+      desc ? h("p", { class: "text-muted" }, desc) : null,
+      isHttpUrl(meta.rights_url) ? h("p", { style: "margin-top:.4rem" }, h("a", { href: meta.rights_url, target: "_blank", rel: "noopener" }, "Read more")) : null);
+    const hasDesc = desc || isHttpUrl(meta.rights_url);
+    const title = h("button", { type: "button", class: "license-title", "aria-expanded": "false" },
+      h("span", { class: "license-badge", "aria-hidden": "true" }, badge), h("span", {}, name));
+    if (hasDesc) title.addEventListener("click", () => {
+      descEl.hidden = !descEl.hidden;
+      title.setAttribute("aria-expanded", String(!descEl.hidden));
+    });
+    boxes.push(sidebarBox("License", h("div", { class: "license" }, title, hasDesc ? descEl : null)));
+  }
+  boxes.push(sidebarBox("Citation",
+    h("p", {}, citation(meta, graphId)),
+    h("p", { class: "small text-muted citation-note" }, "See ",
+      h("a", { href: `${API_BASE}/about/#how-to-cite`, target: "_blank", rel: "noopener" }, "How to Cite Open Causal"),
+      " for more information.")));
+  return boxes;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Render a CausalJSON document into the page
+ * ------------------------------------------------------------------------- */
+function renderGraphPage(doc) {
+  if (!doc || typeof doc !== "object" || !Array.isArray(doc.nodes) || !Array.isArray(doc.edges)) {
+    throw new Error("This doesn't look like CausalJSON: it needs \"nodes\" and \"edges\" arrays.");
+  }
+  const meta = doc.graph || {};
+  const graphId = meta.id || new URLSearchParams(location.search).get("id") || "local";
+  const nodesInOrder = sortedNodes(doc.nodes);
+  loadedGraphs.set(graphId, doc);
+
+  const article = document.getElementById("article");
+  const sidebar = document.getElementById("sidebar");
+  article.replaceChildren(
+    sectionRecordInfo(meta),
+    sectionTitle(meta),
+    sectionFigure(doc),
+    ...[sectionDescription(meta), sectionContext(meta)].filter(Boolean),
+    sectionNodes(nodesInOrder, graphId),
+    sectionEdges(doc, nodesInOrder),
+    ...[sectionReferences(meta)].filter(Boolean));
+  if (meta.language) article.setAttribute("lang", meta.language);
+  sidebar.replaceChildren(...buildSidebar(meta, graphId));
+
+  document.title = `${clean(meta.title) || "Untitled graph"} | Open Causal`;
+  document.getElementById("record").hidden = false;
+  document.getElementById("status").hidden = true;
+  document.getElementById("loader").hidden = true;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Loading: ?id= in the URL, the id form, a JSON file or pasted JSON
+ * ------------------------------------------------------------------------- */
+const loader = document.getElementById("loader");
+const statusEl = document.getElementById("status");
+const errorEl = document.getElementById("load-error");
+
+function showLoader(errorContent) {
+  document.getElementById("record").hidden = true;
+  statusEl.hidden = true;
+  loader.hidden = false;
+  errorEl.hidden = !errorContent;
+  errorEl.replaceChildren(...(errorContent ? [errorContent].flat() : []));
+}
+
+async function loadById(id) {
+  id = id.trim();
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) { showLoader(`"${id}" is not a valid graph id.`); return; }
+  document.getElementById("graph-id").value = id;
+  statusEl.textContent = `Loading graph ${id}…`;
+  statusEl.hidden = false;
+  loader.hidden = true;
+  const url = `${API_BASE}/graph/${encodeURIComponent(id)}/json/`;
+  let response;
+  try {
+    response = await fetch(url, { headers: { Accept: "application/json" } });
+  } catch (err) {
+    // A network failure here is usually the browser blocking a cross-origin request
+    showLoader([
+      "Your browser blocked the request to opencausal.org. The JSON endpoint doesn't allow cross-origin requests, so this page can only fetch it when served from opencausal.org. ",
+      "Instead, save ", h("a", { href: url, target: "_blank", rel: "noopener" }, url.replace("https://", "")),
+      " and open the file below.",
+    ]);
+    return;
+  }
+  if (response.status === 404) { showLoader(`No published graph with id "${id}". Drafts can't be loaded until they are published.`); return; }
+  if (!response.ok) { showLoader(`opencausal.org answered with HTTP ${response.status}.`); return; }
+  try {
+    renderGraphPage(await response.json());
+  } catch (err) {
+    showLoader(`Couldn't show graph "${id}": ${err.message}`);
+  }
+}
+
+function loadFromText(text, source) {
+  try {
+    renderGraphPage(JSON.parse(text));
+  } catch (err) {
+    showLoader(`Couldn't read ${source}: ${err.message}`);
+  }
+}
+
+document.getElementById("load-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = document.getElementById("graph-id").value.trim();
+  if (!id) return;
+  const url = new URL(location.href);
+  url.searchParams.set("id", id);
+  history.replaceState(null, "", url);
+  loadById(id);
+});
+
+document.getElementById("graph-file").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  if (file) file.text().then((text) => loadFromText(text, file.name));
+});
+
+document.getElementById("paste-btn").addEventListener("click", () => {
+  loadFromText(document.getElementById("graph-paste").value, "the pasted JSON");
+});
+
+// Suggest ids in the form (this endpoint allows cross-origin requests)
+fetch(`${API_BASE}/api/graphs/`)
+  .then((r) => (r.ok ? r.json() : { graph_ids: [] }))
+  .then((data) => {
+    const list = document.getElementById("graph-ids");
+    (data.graph_ids || []).forEach((id) => list.append(h("option", { value: id })));
+  })
+  .catch(() => {});
+
+// Start
+const startId = new URLSearchParams(location.search).get("id") || location.hash.replace(/^#/, "");
+if (startId) loadById(startId);
+else showLoader(null);
+</script>
+</body>
+</html>
