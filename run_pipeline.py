@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any, Callable, Optional
 
 from tqdm import tqdm
 
@@ -13,9 +14,21 @@ from opencausal_helpers import get_graph_context, get_graph_json, list_nodes
 from prompts import QUERY_PROMPT, RERANK_PROMPT
 from utils_llm import ask_llm
 
+TOP_N = 5
 
-async def run_pipeline(graph_id: str = GRAPH_ID, k: int = K) -> dict[str, list[str]]:
-    """Return {node_id: [up to five concept codes, best first]}."""
+
+async def match_nodes(
+    graph_id: str = GRAPH_ID,
+    k: int = K,
+    use_llm: bool = True,
+    progress: Optional[Callable[[int, int], None]] = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Return {node_id: [candidate item, ...]} with up to five OLS items per node, best first.
+
+    Each item has "ontologyId", "curie", "label" and "definition" (see matching.find_matches).
+    With use_llm=False the node label is the search query and OLS's own order is kept,
+    which needs no WiLLMa key. progress(done, total) is called after each node.
+    """
     if not graph_id.strip():
         raise ValueError("Set GRAPH_ID in config.py")
     if k < 1:
@@ -23,45 +36,60 @@ async def run_pipeline(graph_id: str = GRAPH_ID, k: int = K) -> dict[str, list[s
 
     graph = get_graph_json(graph_id)
     context = json.dumps(get_graph_context(graph), ensure_ascii=False)
-    ranked = {}
+    nodes = list_nodes(graph)
+    matches = {}
+    if progress:
+        progress(0, len(nodes))
 
-    for node in tqdm(list_nodes(graph), desc="Graph nodes", unit="node"):
+    for done, node in enumerate(tqdm(nodes, desc="Graph nodes", unit="node"), start=1):
         node_json = json.dumps(node, ensure_ascii=False)
-        query = ask_llm(QUERY_PROMPT.format(graph_context=context, node=node_json))["query"]
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError(f"LLM returned no search query for node {node['id']}")
+        if use_llm:
+            query = ask_llm(QUERY_PROMPT.format(graph_context=context, node=node_json))["query"]
+            if not isinstance(query, str) or not query.strip():
+                raise ValueError(f"LLM returned no search query for node {node['id']}")
+        else:
+            query = node["label"]
 
         candidates = await find_matches(
             term=query,
             ontology=ONTOLOGIES,
             top_k=k,
         )
-        items = candidates["items"]
-        codes = [candidate["item"]["curie"] for candidate in items]
-        if len(codes) != len(set(codes)):
+        items = [candidate["item"] for candidate in candidates["items"]]
+        by_code = {item["curie"]: item for item in items}
+        if len(by_code) != len(items):
             raise ValueError(f"Duplicate candidate codes for node {node['id']}")
-        if not items:
-            ranked[node["id"]] = []
-            continue
 
-        answer = ask_llm(
-            RERANK_PROMPT.format(
-                graph_context=context,
-                node=node_json,
-                candidates=json.dumps(candidates, ensure_ascii=False),
-                limit=min(5, len(items)),
-            )
-        )["codes"]
-        if (
-            not isinstance(answer, list)
-            or len(answer) != min(5, len(items))
-            or len(answer) != len(set(answer))
-            or any(code not in codes for code in answer)
-        ):
-            raise ValueError(f"LLM returned invalid ranked codes for node {node['id']}")
-        ranked[node["id"]] = answer
+        limit = min(TOP_N, len(items))
+        if not use_llm or not items:
+            codes = list(by_code)[:limit]
+        else:
+            codes = ask_llm(
+                RERANK_PROMPT.format(
+                    graph_context=context,
+                    node=node_json,
+                    candidates=json.dumps(candidates, ensure_ascii=False),
+                    limit=limit,
+                )
+            )["codes"]
+            if (
+                not isinstance(codes, list)
+                or len(codes) != limit
+                or len(codes) != len(set(codes))
+                or any(code not in by_code for code in codes)
+            ):
+                raise ValueError(f"LLM returned invalid ranked codes for node {node['id']}")
+        matches[node["id"]] = [by_code[code] for code in codes]
+        if progress:
+            progress(done, len(nodes))
 
-    return ranked
+    return matches
+
+
+async def run_pipeline(graph_id: str = GRAPH_ID, k: int = K, use_llm: bool = True) -> dict[str, list[str]]:
+    """Return {node_id: [up to five concept codes, best first]}."""
+    matches = await match_nodes(graph_id, k, use_llm)
+    return {node_id: [item["curie"] for item in items] for node_id, items in matches.items()}
 
 
 if __name__ == "__main__":

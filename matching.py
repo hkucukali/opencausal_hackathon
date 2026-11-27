@@ -1,6 +1,7 @@
 """Semantic ontology search through the OLS MCP server."""
 
 import json
+import sys
 from typing import Any
 
 from mcp import ClientSession
@@ -74,6 +75,7 @@ async def find_matches(term: str, ontology: str | None = None, top_k: int = 20) 
             )
 
             groups = []
+            failures = []
             for ontology_id in tqdm(ontologies, desc="Ontologies", unit="ontology", leave=False):
                 arguments = {
                     "query": term,
@@ -82,11 +84,18 @@ async def find_matches(term: str, ontology: str | None = None, top_k: int = 20) 
                 }
                 if ontology_id:
                     arguments["ontologyId"] = ontology_id
-                result = await session.call_tool("searchClassesWithEmbeddingModel", arguments)
+                try:
+                    result = await session.call_tool("searchClassesWithEmbeddingModel", arguments)
+                    if not result.content or not isinstance(result.content[0], TextContent):
+                        raise TypeError("Expected text content from searchClassesWithEmbeddingModel")
+                    groups.append(_candidates(result.content[0].text, ontology_id or "all"))
+                except Exception as error:
+                    # One unsupported ontology (OLS has no embedding search for some) shouldn't sink the rest.
+                    print(f"\nSkipping ontology {ontology_id or 'all'}: {error}", file=sys.stderr, flush=True)
+                    failures.append(ontology_id or "all")
 
-                if not result.content or not isinstance(result.content[0], TextContent):
-                    raise TypeError("Expected text content from searchClassesWithEmbeddingModel")
-                groups.append(_candidates(result.content[0].text, ontology_id or "all"))
+            if len(failures) == len(ontologies):
+                raise RuntimeError(f"OLS search failed for every ontology: {', '.join(failures)}")
 
             matches = []
             seen = set()

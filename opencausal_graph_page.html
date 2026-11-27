@@ -691,69 +691,67 @@ function sectionContext(meta) {
 }
 
 /* ------------------------------------------------------------------------- *
- * Ontology matching (DUMMY)
+ * Ontology matching, through server.py
+ *   python server.py   then open   http://127.0.0.1:8000/?id=<graph id>
+ * The server runs run_pipeline.match_nodes (WiLLMa query + OLS search + rerank,
+ * or OLS search only without a WILLMA_API_KEY) and stores review decisions.
  * ------------------------------------------------------------------------- */
-// Graphs rendered on this page, by id, so the dummy matcher can see their nodes.
-const loadedGraphs = new Map();
+const MATCH_API = "/api/ontology-matches";
+const DECISION_API = "/api/ontology-decisions";
+const POLL_MS = 3000;
+const serverAvailable = location.protocol === "http:" || location.protocol === "https:";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Keyword -> ontology terms. Placeholder data only, for the demo.
-const DUMMY_ONTOLOGY_TERMS = [
-  [/breast\s*cancer\s*in\s*family|family\s*history/i, [{ ontology: "SNOMED CT", prefix: "snomedct", code: "429740004", label: "Family history of breast cancer" }]],
-  [/breast\s*cancer/i,     [{ ontology: "SNOMED CT", prefix: "snomedct", code: "254837009", label: "Malignant neoplasm of breast" },
-                            { ontology: "MeSH", prefix: "mesh", code: "D001943", label: "Breast Neoplasms" }]],
-  [/current\s*alcohol/i,   [{ ontology: "SNOMED CT", prefix: "snomedct", code: "219006", label: "Current drinker of alcohol" },
-                            { ontology: "MeSH", prefix: "mesh", code: "D000428", label: "Alcohol Drinking" }]],
-  [/alcohol/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D000428", label: "Alcohol Drinking" }]],
-  [/menarche/i,            [{ ontology: "LOINC", prefix: "loinc", code: "42798-9", label: "Age at menarche" },
-                            { ontology: "MeSH", prefix: "mesh", code: "D008594", label: "Menarche" }]],
-  [/breast\s*feeding|breastfeeding/i, [{ ontology: "MeSH", prefix: "mesh", code: "D001942", label: "Breast Feeding" }]],
-  [/calcium/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D002137", label: "Calcium, Dietary" }]],
-  [/fruit|vegetable/i,     [{ ontology: "MeSH", prefix: "mesh", code: "D005638", label: "Fruit" },
-                            { ontology: "MeSH", prefix: "mesh", code: "D014675", label: "Vegetables" }]],
-  [/smok|tobacco/i,        [{ ontology: "SNOMED CT", prefix: "snomedct", code: "77176002", label: "Smoker" },
-                            { ontology: "MeSH", prefix: "mesh", code: "D012907", label: "Smoking" }]],
-  [/\bbmi\b|body\s*mass/i, [{ ontology: "LOINC", prefix: "loinc", code: "39156-5", label: "Body mass index" },
-                            { ontology: "MeSH", prefix: "mesh", code: "D015992", label: "Body Mass Index" }]],
-  [/physical\s*activity|exercise/i, [{ ontology: "MeSH", prefix: "mesh", code: "D015444", label: "Exercise" }]],
-  [/education/i,           [{ ontology: "MeSH", prefix: "mesh", code: "D004522", label: "Educational Status" }]],
-  [/income|socioeconomic/i,[{ ontology: "MeSH", prefix: "mesh", code: "D012959", label: "Socioeconomic Factors" }]],
-  [/parity|pregnan/i,      [{ ontology: "MeSH", prefix: "mesh", code: "D010298", label: "Parity" }]],
-  [/menopaus/i,            [{ ontology: "MeSH", prefix: "mesh", code: "D008593", label: "Menopause" }]],
-  [/hormone/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D006728", label: "Hormones" }]],
-  [/\bage\b/i,             [{ ontology: "MeSH", prefix: "mesh", code: "D000367", label: "Age Factors" }]],
-  [/\bsex\b|gender/i,      [{ ontology: "MeSH", prefix: "mesh", code: "D012723", label: "Sex Factors" }]],
-];
+async function apiJson(url, options = {}) {
+  let response;
+  try {
+    response = await fetch(url, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...options });
+  } catch (err) {
+    throw new Error("Can't reach server.py. Is it still running?");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 404 && data.error === undefined) throw new Error("This page isn't served by server.py. Run: python server.py");
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status} from ${url}`);
+  return data;
+}
 
 /**
- * DUMMY: find ontology terms for every node of a graph.
- *
- * @param {string} graphId  Open Causal graph id, e.g. "hqxqj0gm"
- * @returns {Promise<Object<string, Array<{ontology, prefix, code, label}>>>}
- *          node id -> matched terms (an empty array when nothing matched)
- *
- * Replace the body with a call to the real matching service, e.g.
- *   const r = await fetch(`/api/ontology-matches/?graph=${encodeURIComponent(graphId)}`);
- *   return r.json();
+ * Matching state for a graph on the server:
+ *   { status: "none" | "running" | "done" | "error", done, total, error, llm_available,
+ *     result: { nodes: { nodeId: [term, ...] }, mode: "llm" | "search", model, created } }   (result when done)
+ * A term is { ontology, ontologyId, curie, code, label, definition, url }.
  */
-async function findOntologyMatches(graphId) {
-  await new Promise((resolve) => setTimeout(resolve, 600)); // pretend to call a server
-  const doc = loadedGraphs.get(graphId);
-  if (!doc) throw new Error(`Graph "${graphId}" is not loaded.`);
-  const matches = {};
-  for (const n of doc.nodes || []) {
-    const text = clean(n.label) || n.id;
-    const hit = DUMMY_ONTOLOGY_TERMS.find(([re]) => re.test(text));
-    matches[n.id] = hit ? hit[1].map((t) => ({ ...t })) : [];
+function getOntologyMatchStatus(graphId) {
+  return apiJson(`${MATCH_API}?graph=${encodeURIComponent(graphId)}`);
+}
+
+/** Start (or re-run) matching for a graph; returns the same shape as getOntologyMatchStatus. */
+function startOntologyMatching(graphId) {
+  return apiJson(`${MATCH_API}?graph=${encodeURIComponent(graphId)}`, { method: "POST" });
+}
+
+/** Wait for a running job; onProgress(status) is called on each poll. Returns the result. */
+async function waitForOntologyMatches(graphId, status, onProgress = () => {}) {
+  while (status.status === "running") {
+    onProgress(status);
+    await sleep(POLL_MS);
+    status = await getOntologyMatchStatus(graphId);
   }
-  return matches;
+  if (status.status === "error") throw new Error(status.error || "Matching failed");
+  return status.result;
+}
+
+/** Find ontology terms for every node of a graph: start the server job and wait for its result. */
+async function findOntologyMatches(graphId, onProgress) {
+  return waitForOntologyMatches(graphId, await startOntologyMatching(graphId), onProgress);
 }
 
 /* Approve / reject decisions on suggested terms --------------------------- */
-// graphId -> Map("<nodeId>|<prefix>:<code>" -> { nodeId, term, state }), state is "approved" or "rejected".
-// Kept across re-runs of the matcher, so a decision survives "Find ontology matches again".
+// graphId -> Map("<nodeId>|<curie>" -> { nodeId, term, state }), state is "approved" or "rejected".
+// Mirrors decisions/<graph id>.json on the server, so decisions survive reloads and re-runs.
 const ontologyDecisions = new Map();
 
-const termKey = (nodeId, t) => `${nodeId}|${t.prefix}:${t.code}`;
+const termKey = (nodeId, t) => `${nodeId}|${t.curie}`;
 
 function decisionsFor(graphId) {
   if (!ontologyDecisions.has(graphId)) ontologyDecisions.set(graphId, new Map());
@@ -773,12 +771,17 @@ function getOntologyDecisions(graphId) {
   return out;
 }
 
-/**
- * DUMMY: store one decision. state is "approved", "rejected" or null (undone).
- * Replace with a call to your backend when there is one.
- */
-async function saveOntologyDecision(graphId, nodeId, term, state) {
-  console.info("[dummy] saveOntologyDecision", { graphId, nodeId, term: `${term.prefix}:${term.code}`, state });
+/** Load the saved decisions for a graph from the server into the page. */
+async function loadOntologyDecisions(graphId) {
+  const data = await apiJson(`${DECISION_API}?graph=${encodeURIComponent(graphId)}`);
+  const store = decisionsFor(graphId);
+  store.clear();
+  for (const [key, d] of Object.entries(data.decisions || {})) store.set(key, { nodeId: d.node_id, term: d.term, state: d.state });
+}
+
+/** Store one decision on the server. state is "approved", "rejected" or null (undone). */
+function saveOntologyDecision(graphId, nodeId, term, state) {
+  return apiJson(DECISION_API, { method: "POST", body: JSON.stringify({ graph_id: graphId, node_id: nodeId, term, state }) });
 }
 
 function checkIcon() {
@@ -792,9 +795,9 @@ function crossIcon() {
 }
 
 function termChip(t, nodeId, nodeLabel, graphId, onChange) {
-  const url = curieUrl(`${t.prefix}:${t.code}`);
+  const url = t.url || curieUrl(t.curie);
   const content = [t.ontology, " ", h("span", { class: "term-code" }, t.code)];
-  const title = t.label ? `${t.label} (${t.ontology} ${t.code})` : `${t.ontology} ${t.code}`;
+  const title = [t.label ? `${t.label} (${t.curie})` : t.curie, t.definition].filter(Boolean).join("\n\n");
   const name = url
     ? h("a", { class: "term-name", href: url, target: "_blank", rel: "nofollow noopener", title }, content)
     : h("span", { class: "term-name", title }, content);
@@ -811,17 +814,24 @@ function termChip(t, nodeId, nodeLabel, graphId, onChange) {
     buttons.approved.title = state === "approved" ? "Approved (click to undo)" : "Approve this term";
     buttons.rejected.title = state === "rejected" ? "Rejected (click to undo)" : "Reject this term";
   };
+  const set = (state) => {
+    if (state) store.set(key, { nodeId, term: t, state }); else store.delete(key);
+    show(state);
+  };
 
   [["approved", "approve", "Approve", checkIcon], ["rejected", "reject", "Reject", crossIcon]].forEach(([state, cls, verb, icon]) => {
     const b = h("button", { type: "button", class: `term-action ${cls}`, "aria-label": `${verb} ${t.ontology} ${t.code} for ${nodeLabel}` }, icon());
     b.addEventListener("click", (event) => {
       event.preventDefault();   // keep the click from opening/closing the row's <details>
       event.stopPropagation();
-      const next = store.get(key)?.state === state ? null : state; // same button again = undo
-      if (next) store.set(key, { nodeId, term: t, state: next }); else store.delete(key);
-      show(next);
-      saveOntologyDecision(graphId, nodeId, t, next);
+      const before = store.get(key)?.state || null;
+      const next = before === state ? null : state; // same button again = undo
+      set(next);
       onChange();
+      saveOntologyDecision(graphId, nodeId, t, next).catch((err) => {
+        set(before);
+        onChange(`Couldn't save that decision: ${err.message}`);
+      });
     });
     buttons[state] = b;
     chip.append(b);
@@ -832,38 +842,71 @@ function termChip(t, nodeId, nodeLabel, graphId, onChange) {
 }
 
 function ontologyControls(graphId, list) {
+  if (!serverAvailable) {
+    return h("span", { class: "ontology-summary text-muted small" },
+      "Ontology matching needs the local server: run ", h("code", {}, "python server.py"), " and open this page from there.");
+  }
+
   const btn = h("button", { type: "button", class: "btn ontology-btn" }, "Find ontology matches");
   const summary = h("span", { class: "ontology-summary text-muted small", "aria-live": "polite" });
+  let result = null;
 
-  const updateSummary = () => {
+  const updateSummary = (message) => {
+    if (message) { summary.textContent = message; return; }
     const chips = [...list.querySelectorAll(".term-chip")];
-    if (!chips.length) { summary.textContent = ""; return; }
+    if (!result) { summary.textContent = ""; return; }
     const count = (st) => chips.filter((c) => c.dataset.state === st).length;
-    summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review`;
+    const how = result.mode === "llm" ? `ranked by ${result.model}` : "OLS search only, no LLM";
+    summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review (${how})`;
   };
 
-  btn.addEventListener("click", async () => {
+  const showProgress = (status) => {
     btn.disabled = true;
     btn.textContent = "Finding matches…";
+    updateSummary(status.total ? `Matching node ${Math.min(status.done + 1, status.total)} of ${status.total}…`
+                               : "Starting… (this can take a few minutes)");
+  };
+
+  const render = (res) => {
+    result = res;
+    list.querySelectorAll(".node-row").forEach((row) => {
+      const nodeId = row.dataset.nodeId;
+      const nodeLabel = row.querySelector(".node-label").textContent;
+      const terms = (res.nodes || {})[nodeId] || [];
+      row.querySelector(".node-terms").replaceChildren(
+        ...(terms.length ? terms.map((t) => termChip(t, nodeId, nodeLabel, graphId, updateSummary))
+                         : [h("span", { class: "term-none" }, "No matches")]));
+    });
+    btn.textContent = "Find ontology matches again";
+    updateSummary();
+  };
+
+  const run = async (job) => {
     try {
-      const matches = await findOntologyMatches(graphId);
-      list.querySelectorAll(".node-row").forEach((row) => {
-        const nodeId = row.dataset.nodeId;
-        const nodeLabel = row.querySelector(".node-label").textContent;
-        const terms = matches[nodeId] || [];
-        row.querySelector(".node-terms").replaceChildren(
-          ...(terms.length ? terms.map((t) => termChip(t, nodeId, nodeLabel, graphId, updateSummary))
-                           : [h("span", { class: "term-none" }, "No matches")]));
-      });
-      btn.textContent = "Find ontology matches again";
-      updateSummary();
+      render(await job);
     } catch (err) {
-      btn.textContent = "Find ontology matches";
-      alert(`Ontology matching failed: ${err.message}`);
+      btn.textContent = result ? "Find ontology matches again" : "Find ontology matches";
+      updateSummary(`Ontology matching failed: ${err.message}`);
     } finally {
       btn.disabled = false;
     }
-  });
+  };
+
+  btn.addEventListener("click", () => { showProgress({}); run(findOntologyMatches(graphId, showProgress)); });
+
+  // On load: saved decisions first, then any cached result or a job that is still running.
+  (async () => {
+    try {
+      await loadOntologyDecisions(graphId);
+      const status = await getOntologyMatchStatus(graphId);
+      if (status.status === "done") render(status.result);
+      else if (status.status === "running") { showProgress(status); run(waitForOntologyMatches(graphId, status, showProgress)); }
+      else if (status.status === "error") updateSummary(`Last matching run failed: ${status.error}`);
+    } catch (err) {
+      updateSummary(err.message);
+    }
+  })();
+
   return [btn, summary];
 }
 
@@ -1056,9 +1099,9 @@ function renderGraphPage(doc) {
     throw new Error("This doesn't look like CausalJSON: it needs \"nodes\" and \"edges\" arrays.");
   }
   const meta = doc.graph || {};
-  const graphId = meta.id || new URLSearchParams(location.search).get("id") || "local";
+  // Ontology matching needs a graph that is published on Open Causal, so it needs its id.
+  const graphId = meta.id || new URLSearchParams(location.search).get("id") || "";
   const nodesInOrder = sortedNodes(doc.nodes);
-  loadedGraphs.set(graphId, doc);
 
   const article = document.getElementById("article");
   const sidebar = document.getElementById("sidebar");
@@ -1102,14 +1145,16 @@ async function loadById(id) {
   statusEl.hidden = false;
   loader.hidden = true;
   const url = `${API_BASE}/graph/${encodeURIComponent(id)}/json/`;
+  // Served over http (by server.py, or by opencausal.org itself): same-origin path, no CORS block.
+  const fetchUrl = serverAvailable ? `/graph/${encodeURIComponent(id)}/json/` : url;
   let response;
   try {
-    response = await fetch(url, { headers: { Accept: "application/json" } });
+    response = await fetch(fetchUrl, { headers: { Accept: "application/json" } });
   } catch (err) {
     // A network failure here is usually the browser blocking a cross-origin request
     showLoader([
-      "Your browser blocked the request to opencausal.org. The JSON endpoint doesn't allow cross-origin requests, so this page can only fetch it when served from opencausal.org. ",
-      "Instead, save ", h("a", { href: url, target: "_blank", rel: "noopener" }, url.replace("https://", "")),
+      "Your browser blocked the request to opencausal.org. Run ", h("code", {}, "python server.py"),
+      " and open this page from it, or save ", h("a", { href: url, target: "_blank", rel: "noopener" }, url.replace("https://", "")),
       " and open the file below.",
     ]);
     return;
