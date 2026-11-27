@@ -118,11 +118,26 @@
   .node-terms { display: flex; flex-wrap: wrap; gap: .35em; }
   .node-terms:empty { display: none; }
   .term-chip {
-    display: inline-block; padding: .15em .5em; border: 1px solid rgba(34, 36, 38, .25); border-radius: 3px;
-    font-size: .8em; line-height: 1.4; white-space: nowrap; color: rgba(0, 0, 0, .7); background: #fff;
+    display: inline-flex; align-items: stretch; border: 1px solid rgba(34, 36, 38, .25); border-radius: 3px;
+    font-size: .8em; line-height: 1.4; white-space: nowrap; color: rgba(0, 0, 0, .7); background: #fff; overflow: hidden;
   }
-  a.term-chip:hover { text-decoration: none; border-color: var(--link); color: var(--link); }
+  .term-name { padding: .15em .5em; color: inherit; }
+  a.term-name:hover { text-decoration: none; color: var(--link); }
   .term-chip .term-code { font-family: var(--mono); }
+  .term-action {
+    display: inline-flex; align-items: center; justify-content: center; width: 1.9em; padding: 0;
+    border: 0; border-left: 1px solid rgba(34, 36, 38, .15); background: transparent; color: rgba(0, 0, 0, .45);
+    font: inherit; font-weight: bold; cursor: pointer;
+  }
+  .term-action svg { width: .9em; height: .9em; }
+  .term-action.approve:hover { background: #e8f5ec; color: #1a7f37; }
+  .term-action.reject:hover { background: #fdecea; color: #b42318; }
+  .term-chip[data-state="approved"] { border-color: #1a7f37; background: #eef8f1; color: #14632b; }
+  .term-chip[data-state="approved"] .term-action.approve { background: #1a7f37; color: #fff; }
+  .term-chip[data-state="rejected"] { border-style: dashed; color: rgba(0, 0, 0, .4); background: #fafafa; }
+  .term-chip[data-state="rejected"] .term-name { text-decoration: line-through; }
+  .term-chip[data-state="rejected"] .term-action.reject { background: #b42318; color: #fff; }
+  .ontology-summary { margin-left: .6em; }
   .term-none { font-size: .8em; color: var(--muted); font-style: italic; }
   .ontology-btn { margin-left: .6em; padding: .25em .8em; font-size: .9em; }
   .ontology-btn:disabled { cursor: progress; opacity: .7; }
@@ -143,6 +158,7 @@
     .node-summary { grid-template-columns: minmax(0, 1fr) auto; gap: .35em .75em; }
     .node-description-cell { grid-column: 1 / -1; grid-row: 2; }
     .ontology-btn { margin: .4em 0 0; display: block; }
+    .ontology-summary { display: block; margin: .3em 0 0; }
     .node-details { grid-template-columns: minmax(0, 1fr); gap: .1em; }
     .node-details dd + dt { margin-top: .5em; }
   }
@@ -732,28 +748,115 @@ async function findOntologyMatches(graphId) {
   return matches;
 }
 
-function termChip(t) {
+/* Approve / reject decisions on suggested terms --------------------------- */
+// graphId -> Map("<nodeId>|<prefix>:<code>" -> { nodeId, term, state }), state is "approved" or "rejected".
+// Kept across re-runs of the matcher, so a decision survives "Find ontology matches again".
+const ontologyDecisions = new Map();
+
+const termKey = (nodeId, t) => `${nodeId}|${t.prefix}:${t.code}`;
+
+function decisionsFor(graphId) {
+  if (!ontologyDecisions.has(graphId)) ontologyDecisions.set(graphId, new Map());
+  return ontologyDecisions.get(graphId);
+}
+
+/**
+ * Decisions made so far for a graph, grouped by node:
+ *   { nodeId: { approved: [term, ...], rejected: [term, ...] } }
+ */
+function getOntologyDecisions(graphId) {
+  const out = {};
+  for (const { nodeId, term, state } of decisionsFor(graphId).values()) {
+    out[nodeId] = out[nodeId] || { approved: [], rejected: [] };
+    out[nodeId][state].push(term);
+  }
+  return out;
+}
+
+/**
+ * DUMMY: store one decision. state is "approved", "rejected" or null (undone).
+ * Replace with a call to your backend when there is one.
+ */
+async function saveOntologyDecision(graphId, nodeId, term, state) {
+  console.info("[dummy] saveOntologyDecision", { graphId, nodeId, term: `${term.prefix}:${term.code}`, state });
+}
+
+function checkIcon() {
+  return s("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
+    s("path", { d: "M3 8.5l3.2 3.2L13 4.8", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+}
+
+function crossIcon() {
+  return s("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
+    s("path", { d: "M4 4l8 8M12 4l-8 8", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round" }));
+}
+
+function termChip(t, nodeId, nodeLabel, graphId, onChange) {
   const url = curieUrl(`${t.prefix}:${t.code}`);
   const content = [t.ontology, " ", h("span", { class: "term-code" }, t.code)];
   const title = t.label ? `${t.label} (${t.ontology} ${t.code})` : `${t.ontology} ${t.code}`;
-  return url
-    ? h("a", { class: "term-chip", href: url, target: "_blank", rel: "nofollow noopener", title }, content)
-    : h("span", { class: "term-chip", title }, content);
+  const name = url
+    ? h("a", { class: "term-name", href: url, target: "_blank", rel: "nofollow noopener", title }, content)
+    : h("span", { class: "term-name", title }, content);
+
+  const store = decisionsFor(graphId);
+  const key = termKey(nodeId, t);
+  const chip = h("span", { class: "term-chip", "data-state": "suggested" }, name);
+  const buttons = {};
+
+  const show = (state) => {
+    chip.dataset.state = state || "suggested";
+    buttons.approved.setAttribute("aria-pressed", String(state === "approved"));
+    buttons.rejected.setAttribute("aria-pressed", String(state === "rejected"));
+    buttons.approved.title = state === "approved" ? "Approved (click to undo)" : "Approve this term";
+    buttons.rejected.title = state === "rejected" ? "Rejected (click to undo)" : "Reject this term";
+  };
+
+  [["approved", "approve", "Approve", checkIcon], ["rejected", "reject", "Reject", crossIcon]].forEach(([state, cls, verb, icon]) => {
+    const b = h("button", { type: "button", class: `term-action ${cls}`, "aria-label": `${verb} ${t.ontology} ${t.code} for ${nodeLabel}` }, icon());
+    b.addEventListener("click", (event) => {
+      event.preventDefault();   // keep the click from opening/closing the row's <details>
+      event.stopPropagation();
+      const next = store.get(key)?.state === state ? null : state; // same button again = undo
+      if (next) store.set(key, { nodeId, term: t, state: next }); else store.delete(key);
+      show(next);
+      saveOntologyDecision(graphId, nodeId, t, next);
+      onChange();
+    });
+    buttons[state] = b;
+    chip.append(b);
+  });
+
+  show(store.get(key)?.state);
+  return chip;
 }
 
-function ontologyButton(graphId, list) {
+function ontologyControls(graphId, list) {
   const btn = h("button", { type: "button", class: "btn ontology-btn" }, "Find ontology matches");
+  const summary = h("span", { class: "ontology-summary text-muted small", "aria-live": "polite" });
+
+  const updateSummary = () => {
+    const chips = [...list.querySelectorAll(".term-chip")];
+    if (!chips.length) { summary.textContent = ""; return; }
+    const count = (st) => chips.filter((c) => c.dataset.state === st).length;
+    summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review`;
+  };
+
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     btn.textContent = "Finding matches…";
     try {
       const matches = await findOntologyMatches(graphId);
       list.querySelectorAll(".node-row").forEach((row) => {
-        const terms = matches[row.dataset.nodeId] || [];
+        const nodeId = row.dataset.nodeId;
+        const nodeLabel = row.querySelector(".node-label").textContent;
+        const terms = matches[nodeId] || [];
         row.querySelector(".node-terms").replaceChildren(
-          ...(terms.length ? terms.map(termChip) : [h("span", { class: "term-none" }, "No matches")]));
+          ...(terms.length ? terms.map((t) => termChip(t, nodeId, nodeLabel, graphId, updateSummary))
+                           : [h("span", { class: "term-none" }, "No matches")]));
       });
       btn.textContent = "Find ontology matches again";
+      updateSummary();
     } catch (err) {
       btn.textContent = "Find ontology matches";
       alert(`Ontology matching failed: ${err.message}`);
@@ -761,7 +864,7 @@ function ontologyButton(graphId, list) {
       btn.disabled = false;
     }
   });
-  return btn;
+  return [btn, summary];
 }
 
 function sectionNodes(nodes, graphId) {
@@ -810,7 +913,7 @@ function sectionNodes(nodes, graphId) {
     h("h2", {}, "Variables"),
     h("div", { class: "node-list-toolbar" },
       h("span", { class: "text-muted small" }, plural(nodes.length, "node"), expandBtn ? [" · ", expandBtn] : null),
-      graphId ? ontologyButton(graphId, list) : null),
+      graphId ? ontologyControls(graphId, list) : null),
     list);
 }
 
