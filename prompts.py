@@ -13,9 +13,12 @@ Node: {node}
 """
 
 RERANK_PROMPT = """Rank the supplied ontology candidates for this causal graph node.
+Candidates are JSON with an "items" list. Each list entry has an "item" object
+containing only "ontologyId" (source ontology), "curie" (concept code),
+"label" (concept name), and "definition" (concept meaning, possibly null).
 Use the node and whole graph context to choose the best fitting concept first.
-Return only JSON: {{"codes": ["best_code", "next_code", ...]}}.
-Return exactly {limit} distinct codes, all copied exactly from the candidates.
+Return only JSON: {{"codes": ["best_curie", "next_curie", ...]}}.
+Return exactly {limit} distinct curies, copied exactly from candidates' item.curie values.
 
 Graph context: {graph_context}
 Node: {node}

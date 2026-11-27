@@ -1,8 +1,101 @@
-"""Replace this stub with the ontology similarity search."""
+"""Semantic ontology search through the OLS MCP server."""
 
-from __future__ import annotations
+import json
+from typing import Any
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import TextContent
+from tqdm import tqdm
+
+OLS_MCP_URL = "https://www.ebi.ac.uk/ols4/api/mcp"
 
 
-def find_matches(query: str, k: int = 20) -> list[dict[str, str]]:
-    """Return up to k matches, each with at least a 'code' and 'name'."""
-    raise NotImplementedError("Implement find_matches(query, k) in matching.py")
+def _candidates(text: str, ontology: str) -> list[dict[str, dict[str, Any]]]:
+    data = json.loads(text)
+    if isinstance(data, dict):
+        for key in ("elements", "results", "classes", "items"):
+            if key in data:
+                data = data[key]
+                break
+        else:
+            embedded = data.get("_embedded", {})
+            data = embedded.get("terms", embedded.get("classes"))
+    if not isinstance(data, list):
+        raise ValueError("Unexpected OLS search response: expected a list of classes")
+
+    matches = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        item = entry.get("item", entry)
+        if not isinstance(item, dict) or not item.get("curie") or not item.get("label"):
+            continue
+        matches.append({"item": {
+            "ontologyId": item.get("ontologyId") or ontology,
+            "curie": item["curie"],
+            "label": item["label"],
+            "definition": item.get("definition"),
+        }})
+    return matches
+
+
+async def find_matches(term: str, ontology: str | None = None, top_k: int = 20) -> dict[str, list[dict[str, dict[str, Any]]]]:
+    """Return {"items": [{"item": {...}}]} with up to top_k candidates."""
+    if top_k < 1:
+        raise ValueError("top_k must be positive")
+    ontologies = list(dict.fromkeys(value.strip().lower() for value in ontology.split(",") if value.strip())) if ontology else [None]
+    if not ontologies:
+        ontologies = [None]
+
+    async with streamable_http_client(OLS_MCP_URL) as (
+        read_stream,
+        write_stream,
+    ):
+
+        async with ClientSession(read_stream, write_stream) as session:
+            await session.initialize()
+
+            # discover a usable embedding model
+            models = await session.call_tool(
+                "listEmbeddingModels",
+                {}
+            )
+
+            if not models.content or not isinstance(models.content[0], TextContent):
+                raise TypeError("Expected text content from listEmbeddingModels")
+
+            models_json = json.loads(models.content[0].text)
+
+            model_name = next(
+                m["model"]
+                for m in models_json
+                if m.get("can_embed", False)
+            )
+
+            groups = []
+            for ontology_id in tqdm(ontologies, desc="Ontologies", unit="ontology", leave=False):
+                arguments = {
+                    "query": term,
+                    "model": model_name,
+                    "pageSize": top_k,
+                }
+                if ontology_id:
+                    arguments["ontologyId"] = ontology_id
+                result = await session.call_tool("searchClassesWithEmbeddingModel", arguments)
+
+                if not result.content or not isinstance(result.content[0], TextContent):
+                    raise TypeError("Expected text content from searchClassesWithEmbeddingModel")
+                groups.append(_candidates(result.content[0].text, ontology_id or "all"))
+
+            matches = []
+            seen = set()
+            for index in range(top_k):
+                for group in groups:
+                    if index < len(group) and group[index]["item"]["curie"] not in seen:
+                        candidate = group[index]
+                        matches.append(candidate)
+                        seen.add(candidate["item"]["curie"])
+                        if len(matches) == top_k:
+                            return {"items": matches}
+            return {"items": matches}

@@ -1,5 +1,8 @@
-"""Set the graph to process here; provide OPENAI_API_KEY in the environment."""
+"""Graph and local LM Studio model to use."""
 
-GRAPH_ID = ""
-MODEL = "gpt-6.2-astra"
+GRAPH_ID = "fcwsac2k"
+# D:\Users\motten\.lmstudio\models\lmstudio-community\Qwen3.5-9B-GGUF
+MODEL = "qwen/qwen3.5-9b"
 K = 20
+
+ONTOLOGIES = "SNOMED, MESH, LOINC"
