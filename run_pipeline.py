@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from typing import Any, Callable, Optional
 
 from tqdm import tqdm
@@ -15,6 +16,25 @@ from prompts import QUERY_PROMPT, RERANK_PROMPT
 from utils_llm import ask_llm
 
 TOP_N = 5
+SEARCH_ATTEMPTS = 3  # the OLS server sometimes stalls or times out on a single request
+
+
+def error_text(error: BaseException) -> str:
+    """Readable message, unwrapping the exception groups that anyio/MCP raise."""
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    return f"{type(error).__name__}: {error}".rstrip(": ")
+
+
+async def search_with_retry(query: str, k: int) -> dict:
+    for attempt in range(1, SEARCH_ATTEMPTS + 1):
+        try:
+            return await find_matches(term=query, ontology=ONTOLOGIES, top_k=k)
+        except Exception as error:
+            if attempt == SEARCH_ATTEMPTS:
+                raise
+            print(f"\nOLS search failed ({error_text(error)}), retrying {attempt}/{SEARCH_ATTEMPTS - 1}",
+                  file=sys.stderr, flush=True)
 
 
 async def match_nodes(
@@ -22,12 +42,15 @@ async def match_nodes(
     k: int = K,
     use_llm: bool = True,
     progress: Optional[Callable[[int, int], None]] = None,
+    errors: Optional[dict[str, str]] = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Return {node_id: [candidate item, ...]} with up to five OLS items per node, best first.
 
     Each item has "ontologyId", "curie", "label" and "definition" (see matching.find_matches).
     With use_llm=False the node label is the search query and OLS's own order is kept,
-    which needs no WiLLMa key. progress(done, total) is called after each node.
+    which needs no WiLLMa key. progress(done, total) is called before the first node and after each one.
+    If an errors dict is given, a node whose OLS search keeps failing gets an empty list and
+    errors[node_id] = message, and the other nodes still run; without it the failure is raised.
     """
     if not graph_id.strip():
         raise ValueError("Set GRAPH_ID in config.py")
@@ -50,11 +73,16 @@ async def match_nodes(
         else:
             query = node["label"]
 
-        candidates = await find_matches(
-            term=query,
-            ontology=ONTOLOGIES,
-            top_k=k,
-        )
+        try:
+            candidates = await search_with_retry(query, k)
+        except Exception as error:
+            if errors is None:
+                raise
+            errors[node["id"]] = error_text(error)
+            matches[node["id"]] = []
+            if progress:
+                progress(done, len(nodes))
+            continue
         items = [candidate["item"] for candidate in candidates["items"]]
         by_code = {item["curie"]: item for item in items}
         if len(by_code) != len(items):

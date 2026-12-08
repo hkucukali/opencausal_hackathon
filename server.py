@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 
 from config import K, MODEL, ONTOLOGIES
 from opencausal_helpers import OpenCausalError, get_graph_json
-from run_pipeline import match_nodes
+from run_pipeline import error_text, match_nodes
 
 ROOT = Path(__file__).resolve().parent
 PAGE = ROOT / "opencausal_graph_page.html"
@@ -110,8 +110,11 @@ def run_job(graph_id: str, use_llm: bool) -> None:
     def progress(done: int, total: int) -> None:
         job["done"], job["total"] = done, total
 
+    errors: dict[str, str] = {}
     try:
-        matches = asyncio.run(match_nodes(graph_id, K, use_llm, progress))
+        matches = asyncio.run(match_nodes(graph_id, K, use_llm, progress, errors))
+        if errors and len(errors) == len(matches):
+            raise RuntimeError(f"OLS search failed for every node, e.g. {next(iter(errors.values()))}")
         write_json(RESULTS_DIR / f"{graph_id}.json", {
             "graph_id": graph_id,
             "created": now(),
@@ -119,13 +122,12 @@ def run_job(graph_id: str, use_llm: bool) -> None:
             "model": MODEL if use_llm else None,
             "ontologies": ONTOLOGIES,
             "nodes": {node_id: [to_term(item) for item in items] for node_id, items in matches.items()},
+            "errors": errors,  # node id -> why its search failed; re-run to retry
         })
         job["status"] = "done"
     except BaseException as error:  # anyio wraps MCP failures in exception groups
-        while isinstance(error, BaseExceptionGroup) and error.exceptions:
-            error = error.exceptions[0]
         traceback.print_exception(error)
-        job["status"], job["error"] = "error", f"{type(error).__name__}: {error}"
+        job["status"], job["error"] = "error", error_text(error)
 
 
 def start_job(graph_id: str) -> dict:

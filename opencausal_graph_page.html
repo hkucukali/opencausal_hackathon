@@ -139,6 +139,7 @@
   .term-chip[data-state="rejected"] .term-action.reject { background: #b42318; color: #fff; }
   .ontology-summary { margin-left: .6em; }
   .term-none { font-size: .8em; color: var(--muted); font-style: italic; }
+  .term-failed { color: #9f3a38; cursor: help; }
   .ontology-btn { margin-left: .6em; padding: .25em .8em; font-size: .9em; }
   .ontology-btn:disabled { cursor: progress; opacity: .7; }
   .node-more { justify-self: end; color: var(--link); font-size: .9em; white-space: nowrap; display: inline-flex; align-items: center; gap: .3em; }
@@ -857,7 +858,9 @@ function ontologyControls(graphId, list) {
     if (!result) { summary.textContent = ""; return; }
     const count = (st) => chips.filter((c) => c.dataset.state === st).length;
     const how = result.mode === "llm" ? `ranked by ${result.model}` : "OLS search only, no LLM";
-    summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review (${how})`;
+    const failed = Object.keys(result.errors || {}).length;
+    summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review`
+      + `${failed ? ` · search failed for ${plural(failed, "node")}` : ""} (${how})`;
   };
 
   const showProgress = (status) => {
@@ -873,9 +876,11 @@ function ontologyControls(graphId, list) {
       const nodeId = row.dataset.nodeId;
       const nodeLabel = row.querySelector(".node-label").textContent;
       const terms = (res.nodes || {})[nodeId] || [];
+      const failed = (res.errors || {})[nodeId];
       row.querySelector(".node-terms").replaceChildren(
         ...(terms.length ? terms.map((t) => termChip(t, nodeId, nodeLabel, graphId, updateSummary))
-                         : [h("span", { class: "term-none" }, "No matches")]));
+            : failed ? [h("span", { class: "term-none term-failed", title: failed }, "Search failed, run again to retry")]
+            : [h("span", { class: "term-none" }, "No matches")]));
     });
     btn.textContent = "Find ontology matches again";
     updateSummary();
