@@ -3,4 +3,5 @@
 __pycache__/
 data/results/
 data/decisions/
+data/graph_ids.txt
 .claude/launch.json

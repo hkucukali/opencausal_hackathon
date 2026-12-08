@@ -15,7 +15,7 @@ app/                        the application (a Python package)
   server.py                 local web server for reviewing matches
   static/                   the graph review page
 data/
-  graph_ids.txt             snapshot of the graph ids on Open Causal
+  graph_ids.txt             snapshot of the graph ids on Open Causal (git-ignored)
   results/                  cached matches per graph (git-ignored)
   decisions/                approve / reject decisions per graph (git-ignored)
 docs/                       project goal and initial brief
