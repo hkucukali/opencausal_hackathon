@@ -5,7 +5,7 @@ import os
 import sys
 import urllib.request
 
-from config import MODEL
+from .config import MODEL
 
 API_URL = "https://api.willma.surf.nl/v1/chat/completions"
 

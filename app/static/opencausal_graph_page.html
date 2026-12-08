@@ -692,9 +692,9 @@ function sectionContext(meta) {
 }
 
 /* ------------------------------------------------------------------------- *
- * Ontology matching, through server.py
- *   python server.py   then open   http://127.0.0.1:8000/?id=<graph id>
- * The server runs run_pipeline.match_nodes (WiLLMa query + OLS search + rerank,
+ * Ontology matching, through the local server (app/server.py)
+ *   python -m app.server   then open   http://127.0.0.1:8000/?id=<graph id>
+ * The server runs app.pipeline.match_nodes (WiLLMa query + OLS search + rerank,
  * or OLS search only without a WILLMA_API_KEY) and stores review decisions.
  * ------------------------------------------------------------------------- */
 const MATCH_API = "/api/ontology-matches";
@@ -708,10 +708,10 @@ async function apiJson(url, options = {}) {
   try {
     response = await fetch(url, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...options });
   } catch (err) {
-    throw new Error("Can't reach server.py. Is it still running?");
+    throw new Error("Can't reach the local server. Is it still running?");
   }
   const data = await response.json().catch(() => ({}));
-  if (response.status === 404 && data.error === undefined) throw new Error("This page isn't served by server.py. Run: python server.py");
+  if (response.status === 404 && data.error === undefined) throw new Error("This page isn't served by app.server. Run: python -m app.server");
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status} from ${url}`);
   return data;
 }
@@ -749,7 +749,7 @@ async function findOntologyMatches(graphId, onProgress) {
 
 /* Approve / reject decisions on suggested terms --------------------------- */
 // graphId -> Map("<nodeId>|<curie>" -> { nodeId, term, state }), state is "approved" or "rejected".
-// Mirrors decisions/<graph id>.json on the server, so decisions survive reloads and re-runs.
+// Mirrors data/decisions/<graph id>.json on the server, so decisions survive reloads and re-runs.
 const ontologyDecisions = new Map();
 
 const termKey = (nodeId, t) => `${nodeId}|${t.curie}`;
@@ -845,7 +845,7 @@ function termChip(t, nodeId, nodeLabel, graphId, onChange) {
 function ontologyControls(graphId, list) {
   if (!serverAvailable) {
     return h("span", { class: "ontology-summary text-muted small" },
-      "Ontology matching needs the local server: run ", h("code", {}, "python server.py"), " and open this page from there.");
+      "Ontology matching needs the local server: run ", h("code", {}, "python -m app.server"), " and open this page from there.");
   }
 
   const btn = h("button", { type: "button", class: "btn ontology-btn" }, "Find ontology matches");
@@ -1150,7 +1150,7 @@ async function loadById(id) {
   statusEl.hidden = false;
   loader.hidden = true;
   const url = `${API_BASE}/graph/${encodeURIComponent(id)}/json/`;
-  // Served over http (by server.py, or by opencausal.org itself): same-origin path, no CORS block.
+  // Served over http (by app.server, or by opencausal.org itself): same-origin path, no CORS block.
   const fetchUrl = serverAvailable ? `/graph/${encodeURIComponent(id)}/json/` : url;
   let response;
   try {
@@ -1158,7 +1158,7 @@ async function loadById(id) {
   } catch (err) {
     // A network failure here is usually the browser blocking a cross-origin request
     showLoader([
-      "Your browser blocked the request to opencausal.org. Run ", h("code", {}, "python server.py"),
+      "Your browser blocked the request to opencausal.org. Run ", h("code", {}, "python -m app.server"),
       " and open this page from it, or save ", h("a", { href: url, target: "_blank", rel: "noopener" }, url.replace("https://", "")),
       " and open the file below.",
     ]);

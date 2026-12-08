@@ -1,6 +1,6 @@
 """
-opencausal_helpers.py
-=====================
+app/opencausal_helpers.py
+=========================
 
 Author: Hüseyin Küçükali
 ORCID:  0000-0003-1669-3107
@@ -28,7 +28,7 @@ already fetched with get_graph_json(), so you can download once and reuse it.
 
 Quick start
 -----------
->>> from opencausal_helpers import *
+>>> from app.opencausal_helpers import *
 >>> ids = get_graph_ids()
 >>> g = get_graph_json(ids[0])
 >>> get_graph_context(g)["title"]

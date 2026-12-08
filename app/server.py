@@ -1,14 +1,14 @@
 """
 Local server for opencausal_graph_page.html: runs the ontology pipeline and stores review decisions.
 
-    python server.py               # LLM query + rerank if WILLMA_API_KEY is set, else OLS search only
-    python server.py --no-llm      # always OLS search only
+    python -m app.server               # LLM query + rerank if WILLMA_API_KEY is set, else OLS search only
+    python -m app.server --no-llm      # always OLS search only
     then open http://127.0.0.1:8000/?id=fcwsac2k
 
 Endpoints (standard library only)
     GET  /                                  the graph page
     GET  /graph/<id>/json/                  CausalJSON, proxied from opencausal.org (avoids the browser's CORS block)
-    GET  /api/ontology-matches?graph=<id>   job status + results (results are cached in results/<id>.json)
+    GET  /api/ontology-matches?graph=<id>   job status + results (results are cached in data/results/<id>.json)
     POST /api/ontology-matches?graph=<id>   start matching that graph in the background
     GET  /api/ontology-decisions?graph=<id> saved approve/reject decisions
     POST /api/ontology-decisions            {"graph_id", "node_id", "term", "state": "approved" | "rejected" | null}
@@ -28,14 +28,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from config import K, MODEL, ONTOLOGIES
-from opencausal_helpers import OpenCausalError, get_graph_json
-from run_pipeline import error_text, match_nodes
+from .config import K, MODEL, ONTOLOGIES
+from .opencausal_helpers import OpenCausalError, get_graph_json
+from .pipeline import error_text, match_nodes
 
-ROOT = Path(__file__).resolve().parent
-PAGE = ROOT / "opencausal_graph_page.html"
-RESULTS_DIR = ROOT / "results"
-DECISIONS_DIR = ROOT / "decisions"
+ROOT = Path(__file__).resolve().parent.parent  # project root
+PAGE = ROOT / "app" / "static" / "opencausal_graph_page.html"
+RESULTS_DIR = ROOT / "data" / "results"
+DECISIONS_DIR = ROOT / "data" / "decisions"
 GRAPH_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # OLS ontologyId -> (display name, bioregistry prefix for links)
@@ -95,7 +95,7 @@ def read_json(path: Path, default):
 
 
 def write_json(path: Path, data) -> None:
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)

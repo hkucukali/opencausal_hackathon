@@ -9,11 +9,11 @@ from typing import Any, Callable, Optional
 
 from tqdm import tqdm
 
-from config import GRAPH_ID, K, ONTOLOGIES
-from matching import find_matches
-from opencausal_helpers import get_graph_context, get_graph_json, list_nodes
-from prompts import QUERY_PROMPT, RERANK_PROMPT
-from utils_llm import ask_llm
+from .config import GRAPH_ID, K, ONTOLOGIES
+from .matching import find_matches
+from .opencausal_helpers import get_graph_context, get_graph_json, list_nodes
+from .prompts import QUERY_PROMPT, RERANK_PROMPT
+from .utils_llm import ask_llm
 
 TOP_N = 5
 SEARCH_ATTEMPTS = 3  # the OLS server sometimes stalls or times out on a single request
@@ -53,7 +53,7 @@ async def match_nodes(
     errors[node_id] = message, and the other nodes still run; without it the failure is raised.
     """
     if not graph_id.strip():
-        raise ValueError("Set GRAPH_ID in config.py")
+        raise ValueError("Set GRAPH_ID in app/config.py")
     if k < 1:
         raise ValueError("k must be positive")
 
