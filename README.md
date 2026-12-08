@@ -17,7 +17,7 @@ app/                        the application (a Python package)
 data/
   graph_ids.txt             snapshot of the graph ids on Open Causal
   results/                  cached matches per graph (git-ignored)
-  decisions/                approve / reject decisions per graph
+  decisions/                approve / reject decisions per graph (git-ignored)
 docs/                       project goal and initial brief
 scripts/mcp_test.py         standalone check of the OLS MCP server
 ```
