@@ -1,0 +1,4 @@
+interface:
+  display_name: "Develop Open Causal LLM Flow"
+  short_description: "Start development on Open Causal ontology mapping"
+  default_prompt: "Use $develop_open_causal_llm_flow to orient yourself in this checkout and start the requested development task."

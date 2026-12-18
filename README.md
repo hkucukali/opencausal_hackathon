@@ -2,6 +2,8 @@
 
 Maps each node of an [Open Causal](https://opencausal.org) graph to ranked concepts from standard ontologies.
 
+[View the workflow diagram](docs/workflow.md).
+
 ## Project layout
 
 ```
