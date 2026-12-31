@@ -860,7 +860,7 @@ function ontologyControls(graphId, list) {
     const how = result.mode === "llm" ? `ranked by ${result.model}` : "OLS search only, no LLM";
     const failed = Object.keys(result.errors || {}).length;
     summary.textContent = `${count("approved")} approved · ${count("rejected")} rejected · ${count("suggested")} to review`
-      + `${failed ? ` · search failed for ${plural(failed, "node")}` : ""} (${how})`;
+      + `${failed ? ` · matching failed for ${plural(failed, "node")}` : ""} (${how})`;
   };
 
   const showProgress = (status) => {
@@ -879,7 +879,7 @@ function ontologyControls(graphId, list) {
       const failed = (res.errors || {})[nodeId];
       row.querySelector(".node-terms").replaceChildren(
         ...(terms.length ? terms.map((t) => termChip(t, nodeId, nodeLabel, graphId, updateSummary))
-            : failed ? [h("span", { class: "term-none term-failed", title: failed }, "Search failed, run again to retry")]
+            : failed ? [h("span", { class: "term-none term-failed", title: failed }, "Matching failed, run again to retry")]
             : [h("span", { class: "term-none" }, "No matches")]));
     });
     btn.textContent = "Find ontology matches again";
