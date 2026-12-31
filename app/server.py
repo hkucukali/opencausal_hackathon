@@ -3,12 +3,12 @@ Local server for opencausal_graph_page.html: runs the ontology pipeline and stor
 
     python -m app.server               # LLM query + rerank if WILLMA_API_KEY is set, else OLS search only
     python -m app.server --no-llm      # always OLS search only
-    then open http://127.0.0.1:8000/?id=fcwsac2k
+    Opens the configured graph in the default browser.
 
 Endpoints (standard library only)
     GET  /                                  the graph page
     GET  /graph/<id>/json/                  CausalJSON, proxied from opencausal.org (avoids the browser's CORS block)
-    GET  /api/ontology-matches?graph=<id>   job status + results (results are cached in data/results/<id>.json)
+    GET  /api/ontology-matches?graph=<id>   job status + latest saved results
     POST /api/ontology-matches?graph=<id>   start matching that graph in the background
     GET  /api/ontology-decisions?graph=<id> saved approve/reject decisions
     POST /api/ontology-decisions            {"graph_id", "node_id", "term", "state": "approved" | "rejected" | null}
@@ -17,24 +17,23 @@ Endpoints (standard library only)
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import os
 import re
 import threading
 import traceback
+import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
-from .config import K, MODEL, ONTOLOGIES
+from .config import GRAPH_ID, LLM_BASED_ONTOLOGIES_SEARCH, MODEL, ONTOLOGIES
 from .opencausal_helpers import OpenCausalError, get_graph_json
-from .pipeline import error_text, match_nodes
+from .pipeline import RESULTS_DIR, error_text, run_and_save_matches
 
 ROOT = Path(__file__).resolve().parent.parent  # project root
 PAGE = ROOT / "app" / "static" / "opencausal_graph_page.html"
-RESULTS_DIR = ROOT / "data" / "results"
 DECISIONS_DIR = ROOT / "data" / "decisions"
 GRAPH_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -110,20 +109,8 @@ def run_job(graph_id: str, use_llm: bool) -> None:
     def progress(done: int, total: int) -> None:
         job["done"], job["total"] = done, total
 
-    errors: dict[str, str] = {}
     try:
-        matches = asyncio.run(match_nodes(graph_id, K, use_llm, progress, errors))
-        if errors and len(errors) == len(matches):
-            raise RuntimeError(f"OLS search failed for every node, e.g. {next(iter(errors.values()))}")
-        write_json(RESULTS_DIR / f"{graph_id}.json", {
-            "graph_id": graph_id,
-            "created": now(),
-            "mode": "llm" if use_llm else "search",
-            "model": MODEL if use_llm else None,
-            "ontologies": ONTOLOGIES,
-            "nodes": {node_id: [to_term(item) for item in items] for node_id, items in matches.items()},
-            "errors": errors,  # node id -> why its search failed; re-run to retry
-        })
+        run_and_save_matches(graph_id, use_llm=use_llm, progress=progress, results_dir=RESULTS_DIR)
         job["status"] = "done"
     except BaseException as error:  # anyio wraps MCP failures in exception groups
         traceback.print_exception(error)
@@ -139,10 +126,31 @@ def start_job(graph_id: str) -> dict:
     return match_status(graph_id)
 
 
+def latest_result(graph_id: str) -> dict | None:
+    for run_dir in sorted(RESULTS_DIR.glob(f"*_results_{graph_id}"), reverse=True):
+        if run_dir.name.partition("_results_")[2] != graph_id:
+            continue
+        metadata = read_json(run_dir / "metadata.json", None)
+        if metadata is None or metadata.get("status") == "error":
+            continue
+        matches = read_json(run_dir / "results.json", None)
+        if matches is not None:
+            return {
+                "graph_id": graph_id,
+                "created": metadata["end_time"],
+                "mode": metadata["mode"],
+                "model": metadata["model"],
+                "ontologies": metadata["ontologies"],
+                "nodes": {node_id: [to_term(item) for item in items] for node_id, items in matches.items()},
+                "errors": metadata["errors"],
+            }
+    return None
+
+
 def match_status(graph_id: str) -> dict:
     job = dict(jobs.get(graph_id) or {"status": "none"})
     if job["status"] in ("none", "done"):
-        result = read_json(RESULTS_DIR / f"{graph_id}.json", None)
+        result = latest_result(graph_id)
         if result:
             job.update(status="done", result=result)
     job["llm_available"] = USE_LLM
@@ -247,9 +255,17 @@ def main() -> None:
     load_dotenv()
     USE_LLM = not args.no_llm and bool(os.environ.get("WILLMA_API_KEY"))
     mode = f"LLM query + rerank with {MODEL}" if USE_LLM else "OLS search only (no WILLMA_API_KEY, or --no-llm)"
-    print(f"Ontology matching: {mode}; ontologies: {ONTOLOGIES}")
-    print(f"Open http://127.0.0.1:{args.port}/?id=<graph id>")
-    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    host = "127.0.0.1"
+    with ThreadingHTTPServer((host, args.port), Handler) as server:
+        query = urlencode({"id": GRAPH_ID.strip()})
+        url = f"http://{host}:{server.server_port}/?{query}"
+        ontologies = ONTOLOGIES
+        if USE_LLM and LLM_BASED_ONTOLOGIES_SEARCH:
+            ontologies = f"{ONTOLOGIES} (required, with optional additions from WiLLMa)"
+        print(f"Ontology matching: {mode}; ontologies: {ontologies}")
+        print(f"Open {url}")
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+        server.serve_forever()
 
 
 if __name__ == "__main__":

@@ -2,7 +2,9 @@
 
 import json
 import sys
+from itertools import count
 from typing import Any
+from urllib.request import urlopen
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -10,6 +12,27 @@ from mcp.types import TextContent
 from tqdm import tqdm
 
 OLS_MCP_URL = "https://www.ebi.ac.uk/ols4/api/mcp"
+OLS_ONTOLOGIES_URL = "https://www.ebi.ac.uk/ols4/api/ontologies"
+
+
+def get_ontology_catalog() -> dict[str, dict[str, str]]:
+    """Fetch every page of the OLS catalog with compact descriptions for selection."""
+    catalog = {}
+    for page in count():
+        with urlopen(f"{OLS_ONTOLOGIES_URL}?size=100&page={page}", timeout=30) as response:
+            data = json.load(response)
+        for entry in data.get("_embedded", {}).get("ontologies", []):
+            ontology_id = entry["ontologyId"]
+            config = entry.get("config") or {}
+            catalog[ontology_id] = {
+                "title": config.get("title") or ontology_id,
+                "description": " ".join((config.get("description") or "").split())[:240],
+            }
+        if page + 1 >= data["page"]["totalPages"]:
+            break
+    if not catalog:
+        raise ValueError("OLS returned an empty ontology catalog")
+    return catalog
 
 
 def _candidates(text: str, ontology: str) -> list[dict[str, dict[str, Any]]]:
@@ -41,13 +64,16 @@ def _candidates(text: str, ontology: str) -> list[dict[str, dict[str, Any]]]:
     return matches
 
 
+def ontology_ids(ontologies: str) -> list[str]:
+    """Normalize comma-separated ontology IDs in search order."""
+    return list(dict.fromkeys(value.strip().lower() for value in ontologies.split(",") if value.strip()))
+
+
 async def find_matches(term: str, ontology: str | None = None, top_k: int = 20) -> dict[str, list[dict[str, dict[str, Any]]]]:
     """Return {"items": [{"item": {...}}]} with up to top_k candidates."""
     if top_k < 1:
         raise ValueError("top_k must be positive")
-    ontologies = list(dict.fromkeys(value.strip().lower() for value in ontology.split(",") if value.strip())) if ontology else [None]
-    if not ontologies:
-        ontologies = [None]
+    ontologies = ontology_ids(ontology or "") or [None]
 
     async with streamable_http_client(OLS_MCP_URL) as (
         read_stream,
